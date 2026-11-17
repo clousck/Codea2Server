@@ -33,6 +33,9 @@ _ZONE_NAME = getattr(ZONE, "key", None) or str(ZONE)
 
 KEYS = (
     Column("file", "text", "Archivo JSON de la sesión. Es la clave que une todas las tablas"),
+    Column("formatVersion", "int", "Formato del JSON. Vacío en los anteriores al formato 1, que no entran en el "
+                                   "análisis salvo con ANALYZE_OLD_FORMAT=1"),
+    Column("appVersion", "text", "Versión de la aplicación del visor (formato 1)"),
     Column("pin", "text", "PIN que mandó el visor. Es texto: conserva los ceros a la izquierda"),
     Column("deviceId", "text", "Código del visor. Vacío en los JSON anteriores al 06/10/2026"),
     Column("sessionId", "int", "Contador de sesión del visor"),
@@ -80,8 +83,8 @@ for _meta in SCENARIOS.values():
 
 
 def _keys(run):
-    return {"file": run.file.name, "pin": run.pin, "deviceId": run.device_id, "sessionId": run.session_id,
-            "difficulty": run.difficulty}
+    return {"file": run.file.name, "formatVersion": run.format_version, "appVersion": run.app_version,
+            "pin": run.pin, "deviceId": run.device_id, "sessionId": run.session_id, "difficulty": run.difficulty}
 
 
 def _person(run):
@@ -93,6 +96,12 @@ def _person(run):
 def _local(moment):
     """Hora local sin zona ni fracción de segundo: así Excel la entiende como fecha."""
     return moment.astimezone(ZONE).replace(tzinfo=None, microsecond=0) if moment else None
+
+
+def _count(value):
+    """Un entero del JSON; -1 es «sin dato»."""
+    number = as_int(value)
+    return number if number is not None and number >= 0 else None
 
 
 def _sequence(event):
@@ -110,6 +119,8 @@ def sessions_table(runs):
         Column("startedLocal", "local", f"Inicio de la sesión en hora local ({_ZONE_NAME})"),
         Column("date", "date", "Fecha local de la sesión"),
         Column("totalSeconds", "float", "Duración de la sesión según el visor (totalSeconds de la raíz)"),
+        Column("endReason", "text", "Cierre de la sesión (formato 1): completed, quit o appClosed. Vacío si la app no "
+                                    "llegó a cerrarla"),
         Column("scenariosStarted", "int", "Escenarios iniciados (0 a 4)"),
         Column("scenariosCompleted", "int", "Escenarios completados (0 a 4)"),
         Column("issues", "int", "Avisos de integridad de la sesión. El detalle está en la tabla avisos"),
@@ -124,6 +135,7 @@ def sessions_table(runs):
             "startedLocal": _local(run.started_at),
             "date": run.local_date,
             "totalSeconds": run.seconds,
+            "endReason": run.end_reason,
             "scenariosStarted": run.scenarios_started,
             "scenariosCompleted": run.scenarios_completed,
             "issues": len(run.issues),
@@ -141,6 +153,9 @@ _ANALYSIS = (
     Column("started", "flag", "1 si llegó a iniciarse"),
     Column("completed", "flag", "1 si se completó"),
     Column("timedOut", "flag", "1 si la sala agotó su tiempo. Vacío en los JSON que no lo traen"),
+    Column("endReason", "text", "Cierre del escenario (formato 1): notStarted, completed, timedOut, abandoned o "
+                                "appClosed"),
+    Column("pausedSeconds", "float", "Segundos de pausa del reto (formato 1). El cronómetro no los cuenta"),
     Column("G", "int", "MC1 · Logro: 1 si completó, 0 si no. Vacío si no es evaluable"),
     Column("G_excluded", "text", "MC1 · Por qué no es evaluable: no iniciado o sin cierre confirmado"),
     Column("seconds", "float", "MC2 · totalSeconds validado, en segundos. Vacío si no se puede usar"),
@@ -158,10 +173,20 @@ _ANALYSIS = (
     Column("unsolved", "int", "E3A: ejecuciones sin resolución registrada (solved = 0). No es una tasa de fallos"),
     Column("A", "int", "E2C, E4C: módulos o receptáculos cuya primera decisión fue correcta"),
     Column("M", "int", "E2C, E4C: módulos o receptáculos con una primera decisión evaluable (cobertura)"),
+    Column("required", "int", "E2C, E4C: módulos o receptáculos que pide la versión (modulesRequired, "
+                              "socketsRequired). En E2, 3 si el JSON no lo trae"),
     Column("P1", "float", "E2C, E4C: A / M × 100, con un decimal"),
     Column("C", "int", "E3B: pares de ejecuciones consecutivas con algún cambio de secuencia, repeticiones u objeto"),
     Column("pairsEvaluable", "int", "E3B: pares consecutivos con los tres datos completos"),
     Column("pairsExcluded", "int", "E3B: pares excluidos por algún dato vacío (p. ej. itemType)"),
+    Column("adjusted", "int", "E3C: ejecuciones con repetitions = remaining (d = 0)"),
+    Column("adjustEvaluable", "int", "E3C: ejecuciones con tipo de objeto y remaining válido"),
+    Column("adjustPct", "float", "E3C: adjusted / adjustEvaluable × 100, con un decimal"),
+    Column("adjustMedian", "float", "E3C: mediana de |repetitions − remaining|"),
+    Column("optimal", "flag", "E3C: 1 si resolvió con una ejecución por tipo de itemsRequired, todas con d = 0. "
+                              "Vacío sin itemsRequired o sin completar"),
+    *(Column(f"fail_{key}", "int", f"E1C: ejecuciones fallidas con failReason = {key}. Vacío si el JSON no trae "
+                                   "failReason") for key in (*metrics.FAIL_REASONS, "unknown")),
     *(Column(c, "int", f"E1C, E3C y contraste · {COUNTER_DOCS[c]}. Vacío si el JSON no lo trae") for c in _COUNTERS),
     Column("issueCodes", "text", "Avisos de integridad de este escenario, separados por espacios"),
 )
@@ -180,6 +205,8 @@ def analysis_table(runs):
                 "started": m["started"],
                 "completed": m["completed"],
                 "timedOut": m["timedOut"],
+                "endReason": m["endReason"],
+                "pausedSeconds": m["pausedSeconds"],
                 "G": m["G"],
                 "G_excluded": m["G_why"],
                 "seconds": seconds,
@@ -190,6 +217,13 @@ def analysis_table(runs):
                 "controlMatches": m["consistent"],
                 "pairsEvaluable": m["pairs"],
                 "pairsExcluded": m["pairsExcluded"],
+                "required": m["required"],
+                "adjusted": m["adjusted"],
+                "adjustEvaluable": m["adjustEvaluable"],
+                "adjustPct": m["adjustShare"],
+                "adjustMedian": m["adjustMedian"],
+                "optimal": m["optimal"],
+                **{f"fail_{key}": (m["reasons"] or {}).get(key) for key in (*metrics.FAIL_REASONS, "unknown")},
                 **m["counters"],
                 "issueCodes": " ".join(i.code for i in run.issues if i.scenario == number),
             })
@@ -210,13 +244,14 @@ def summary_rows(runs):
     rows = []
     for difficulty in sorted({r.difficulty for r in runs if r.difficulty in DIFFICULTIES}):
         group = [r for r in runs if r.difficulty == difficulty]
+        versions = ", ".join(sorted({r.app_version or "sin versión" for r in group}))
         for number in SCENARIOS:
             s = metrics.summary(group, number)
 
             def add(code, indicator, value, part=None, whole=None, sessions=None, unit=""):
                 rows.append({"difficulty": difficulty, "scenario": number, "scenarioName": s["meta"].name,
                              "code": code, "indicator": indicator, "value": value, "numerator": part,
-                             "denominator": whole, "sessions": sessions, "unit": unit})
+                             "denominator": whole, "sessions": sessions, "unit": unit, "appVersions": versions})
 
             mc1 = s["MC1"]
             add("MC1", "Porcentaje de finalización (PG)", mc1["PG"], mc1["C"], mc1["n"], mc1["n"], "%")
@@ -242,6 +277,18 @@ def summary_rows(runs):
                     s["P1"]["sessions"], "%")
                 add(code, "Sesiones con cobertura completa", s["P1"]["full"], whole=s["started"],
                     sessions=s["started"])
+            if "reasons" in s and s["reasons"]["sessions"]:
+                for key, label in (*metrics.FAIL_REASONS.items(), ("unknown", "Sin motivo")):
+                    add("E1C", f"Ejecuciones fallidas · {label}", s["reasons"][key], sessions=s["reasons"]["sessions"])
+            if "E3C" in s:
+                e3c = s["E3C"]
+                if e3c["share"]:
+                    add("E3C", "Ajustadas · promedio de los individuales", e3c["share"]["mean"],
+                        sessions=e3c["sessions"], unit="%")
+                    add("E3C", "Ajustadas · global", e3c["share"]["global"], e3c["adjusted"], e3c["evaluable"],
+                        e3c["sessions"], "%")
+                _stat_rows(add, "E3C", "Mediana de |d|", e3c["median"])
+                add("E3C", "Resoluciones óptimas", e3c["optimal"], whole=e3c["valued"], sessions=e3c["valued"])
             if "C" in s:
                 _stat_rows(add, "E3B", "C", s["C"])
                 add("E3B", "Pares evaluables", s["C"]["pairs"], sessions=s["started"])
@@ -249,7 +296,8 @@ def summary_rows(runs):
                 _stat_rows(add, "E3A", "Ejecuciones sin resolución registrada", s["unsolved"])
             for key, stats in s["counters"].items():
                 if stats["n"]:
-                    code = "interacción" if key.startswith("chips") else s["codes"][4 if number in (1, 3) else 3]
+                    code = ("interacción" if key.startswith("chips") else "contexto" if number == 3
+                            else s["codes"][4 if number == 1 else 3])
                     _stat_rows(add, code, key, stats)
                     add(code, f"{key} · total", stats["sum"], sessions=stats["n"])
     return rows
@@ -267,6 +315,8 @@ def summary_table(runs):
         Column("denominator", "int", "Denominador del porcentaje, si lo es"),
         Column("sessions", "int", "Sesiones que entran en el indicador"),
         Column("unit", "text", "Unidad del valor: %, s o vacía para conteos"),
+        Column("appVersions", "text", "Versiones de la aplicación que entran en el grupo. Más de una: el resumen las "
+                                      "mezcla"),
     )
     return Table("resumen", "Resumen", "El resumen por escenario y dificultad (sección 9.2): finalización, medianas "
                                        "y rangos, y los porcentajes de grupo de las dos maneras.",
@@ -281,8 +331,10 @@ def events_table(runs):
         Column("participant", "text", "Código del estudiante"),
         Column("scenario", "int", "Escenario del evento"),
         Column("list", "text", "Lista del JSON: attempts, selections o placements"),
-        Column("order", "int", "Orden después de ordenar por timestamp, desde 1"),
+        Column("order", "int", "Orden en que se cuenta, desde 1: por seq (formato 1) o, sin él, por timestamp"),
         Column("index", "int", "Posición en la lista del JSON, desde 1: el desempate al ordenar"),
+        Column("seq", "int", "Número del evento en la sesión (formato 1)"),
+        Column("duplicate", "flag", "1 si repite el seq de otro evento: duplicado técnico, no cuenta"),
         Column("timestamp", "utc", "Momento del evento (UTC)"),
         Column("secondsFromScenarioStart", "float", "Segundos desde el inicio del escenario"),
         Column("durationSeconds", "float", "durationSeconds del evento, tal como viene"),
@@ -290,6 +342,11 @@ def events_table(runs):
         Column("sequence", "text", f"Bloques de la ejecución, separados por '{SEQUENCE_SEPARATOR.strip()}'"),
         Column("repetitions", "int", "Repeticiones de la ejecución (escenario 3)"),
         Column("itemType", "text", "Tipo de objeto de la ejecución (escenario 3). Vacío si no se informó"),
+        Column("remaining", "int", "Objetos de ese tipo que quedaban antes de ejecutar (escenario 3)"),
+        Column("moved", "int", "Objetos que trasladó la ejecución (escenario 3, formato 1)"),
+        Column("phaseCompleted", "flag", "1 si la ejecución dejó ese tipo de objeto en 0 (escenario 3, formato 1)"),
+        Column("deviation", "int", "E3C: repetitions − remaining. 0 es una ejecución ajustada"),
+        Column("failReason", "text", "Motivo del fallo de la ejecución (escenario 1, formato 1)"),
         Column("option", "text", "Opción elegida (escenario 2)"),
         Column("chip", "text", "Chip colocado (escenario 4)"),
         Column("selected", "flag", "1 si marcó la opción, 0 si la quitó (escenario 2)"),
@@ -304,7 +361,8 @@ def events_table(runs):
                 event = item["event"]
                 rows.append({
                     **_keys(run), "participant": run.person.get("participant", ""),
-                    "scenario": number, "list": scenario.meta.events_key, "order": item["order"],
+                    "scenario": number, "list": scenario.meta.events_key, "order": item["order"], "seq": item["seq"],
+                    "duplicate": item["duplicate"],
                     "index": item["index"],
                     "timestamp": event.get("timestamp"),
                     "secondsFromScenarioStart": scenario.offset(event),
@@ -313,6 +371,11 @@ def events_table(runs):
                     "sequence": _sequence(event),
                     "repetitions": as_int(event.get("repetitions")),
                     "itemType": event.get("itemType") if number == 3 else None,
+                    "remaining": _count(event.get("remaining")) if number == 3 else None,
+                    "moved": _count(event.get("moved")) if number == 3 else None,
+                    "phaseCompleted": metrics.outcome(event, "phaseCompleted") if number == 3 else None,
+                    "deviation": item["deviation"],
+                    "failReason": event.get("failReason") if number == 1 else None,
                     "option": event.get("option"),
                     "chip": event.get("chip"),
                     "selected": item["selected"],

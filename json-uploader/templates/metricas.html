@@ -31,7 +31,13 @@
 
 {% if legacy_count %}
 <div class="notice info" role="note" style="margin-bottom: 16px">
-  {{ legacy_count }} {{ 'sesión del formato anterior al 06/10/2026 no entra' if legacy_count == 1 else 'sesiones del formato anterior al 06/10/2026 no entran' }} en estas cifras. Siguen en <a href="{{ url_for('sesiones', **filters.query()) }}">Sesiones</a>.
+  {{ legacy_count }} {{ 'sesión anterior al formato 1 no entra' if legacy_count == 1 else 'sesiones anteriores al formato 1 no entran' }} en estas cifras (no traen <code>formatVersion</code>). Siguen en <a href="{{ url_for('sesiones', **filters.query()) }}">Sesiones</a>.
+</div>
+{% endif %}
+
+{% if versions|length > 1 %}
+<div class="notice info" role="note" style="margin-bottom: 16px">
+  Este recorte mezcla {{ versions|length }} versiones de la aplicación ({{ versions|join(', ') }}). Las cifras las juntan: filtra por fechas si una versión cambió los niveles.
 </div>
 {% endif %}
 
@@ -96,7 +102,7 @@
             {% if meta.events_key == 'attempts' %}<th class="n"><button class="sort" type="button">K</button></th>{% endif %}
             {% if meta.number != 3 %}<th class="n"><button class="sort" type="button">F</button></th><th class="n"><button class="sort" type="button">% error</button></th>{% endif %}
             {% if meta.unit_key %}<th class="n"><button class="sort" type="button">Primer acierto</button></th>{% endif %}
-            {% if meta.number == 3 %}<th class="n" title="Ejecuciones sin resolución registrada"><button class="sort" type="button">Sin resolución</button></th><th class="n"><button class="sort" type="button">C</button></th>{% endif %}
+            {% if meta.number == 3 %}<th class="n" title="Ejecuciones sin resolución registrada"><button class="sort" type="button">Sin resolución</button></th><th class="n"><button class="sort" type="button">C</button></th><th class="n" title="E3C · ejecuciones con repetitions = remaining"><button class="sort" type="button">Ajustadas</button></th><th class="n" title="E3C · una ejecución por tipo, todas ajustadas"><button class="sort" type="button">Óptima</button></th>{% endif %}
             {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<th class="n" title="{{ COUNTER_DOCS[key] }}"><button class="sort" type="button">{{ COUNTER_LABELS[key] }}</button></th>{% endfor %}
             <th>Observaciones</th>
           </tr>
@@ -117,10 +123,12 @@
             <td class="n">{{ row.F if row.F is not none else '—' }}{% if row.consistent == false %} <span class="status warn" title="El contador de la aplicación vale {{ row.control }}: se conservan los dos">≠ {{ row.control }}</span>{% endif %}</td>
             <td class="n">{{ row.PF|num if row.PF is not none else '—' }}</td>
             {% endif %}
-            {% if meta.unit_key %}<td class="n" data-v="{{ row.P1 if row.P1 is not none else '' }}">{% if row.M %}{{ row.A }} de {{ row.M }}{% else %}—{% endif %}</td>{% endif %}
+            {% if meta.unit_key %}<td class="n" data-v="{{ row.P1 if row.P1 is not none else '' }}">{% if row.M %}{{ row.A }} de {{ row.M }}{% if row.required %} <span class="sub">/ {{ row.required }}</span>{% endif %}{% else %}—{% endif %}</td>{% endif %}
             {% if meta.number == 3 %}
             <td class="n">{{ row.unsolved if row.unsolved is not none else '—' }}</td>
             <td class="n" title="{{ row.pairs }} pares evaluables, {{ row.pairsExcluded }} excluidos">{{ row.C if row.C is not none else '—' }}</td>
+            <td class="n" data-v="{{ row.adjustShare if row.adjustShare is not none else '' }}">{% if row.adjustEvaluable %}{{ row.adjusted }} de {{ row.adjustEvaluable }}{% else %}—{% endif %}</td>
+            <td class="n">{{ {1: 'sí', 0: 'no'}.get(row.optimal, '—') }}</td>
             {% endif %}
             {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<td class="n">{{ row.counters[key] if row.counters[key] is not none else '—' }}</td>{% endfor %}
             <td class="sub">{{ [row.G_why, row.time_why if row.seconds is none and row.time_why != row.G_why else '']|select|join(' · ') }}</td>

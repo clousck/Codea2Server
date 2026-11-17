@@ -27,9 +27,15 @@ ZONE = _local_zone()
 
 DIFFICULTIES = {1: "Básica", 2: "Intermedia"}
 
-# Las sesiones con el formato anterior al 06/10/2026 son pruebas internas con el cronómetro
-# sin validar: se guardan y se pueden ver, pero no entran en el análisis salvo que se pida.
+# La recolección válida empieza con el formato 1 (formatVersion en la raíz). Los JSON
+# anteriores se guardan y se pueden ver, pero no entran en el análisis salvo que se pida.
 INCLUDE_LEGACY = os.environ.get("ANALYZE_OLD_FORMAT", "").strip() == "1"
+
+# El formato que este servidor sabe leer entero
+FORMAT = 1
+
+# Motivos de cierre de un escenario en el formato 1
+END_REASONS = ("notStarted", "completed", "timedOut", "abandoned", "appClosed")
 
 
 @dataclass(frozen=True)
@@ -52,8 +58,9 @@ class ScenarioMeta:
 
 
 # Los contadores de error cambiaron de nombre con el formato del 06/10/2026: en el escenario 1
-# el comando inválido pasó a ser errorInvalidUse y la secuencia incompleta dejó de venir. Se
-# listan todos; el que un archivo no trae queda vacío, nunca a cero.
+# el comando inválido pasó a ser errorInvalidUse y la secuencia incompleta dejó de venir (en el
+# formato 1 es un failReason de la ejecución). Se listan todos; el que un archivo no trae queda
+# vacío, nunca a cero. En el escenario 3, failedAttempts ya no viene desde el formato 1.
 _ERRORS = ("errorCollisionBot", "errorIncompleteSequence", "errorInvalidCommand", "errorInvalidUse")
 
 SCENARIOS = {
@@ -154,6 +161,10 @@ class Scenario:
     ended_at: datetime | None
     events: tuple
     timed_out: bool = False  # la sala agotó sus 5 minutos y la historia siguió (desde el 12/10/2026)
+    end_reason: str = ""  # formato 1: notStarted | completed | timedOut | abandoned | appClosed
+    challenge_started_at: datetime | None = None  # formato 1: desde cuándo el reto acepta acciones
+    paused_seconds: float | None = None  # formato 1
+    pauses: tuple = ()  # formato 1: [{startUtc, endUtc, reason}]
 
     @property
     def number(self):
@@ -168,9 +179,19 @@ class Scenario:
         """Un contador tal como viene en el JSON, o None si no viene."""
         return as_int(self.raw.get(key))
 
+    @property
+    def challenge_start(self):
+        """Desde cuándo el reto acepta acciones: challengeStartedUtc o, sin él, el inicio de la sala."""
+        return self.challenge_started_at or self.started_at
+
     def offset(self, event):
-        """Segundos desde el inicio del escenario hasta un evento."""
-        return seconds_between(self.started_at, parse_utc(event.get("timestamp")))
+        """Segundos desde el inicio del reto hasta un evento."""
+        return seconds_between(self.challenge_start, parse_utc(event.get("timestamp")))
+
+    def required(self, key):
+        """Lista de lo que pide la versión del juego (modulesRequired, socketsRequired…), o None."""
+        value = self.raw.get(key)
+        return value if isinstance(value, list) and value else None
 
 
 @dataclass(frozen=True)
@@ -189,9 +210,22 @@ class Run:
     person: dict = field(default_factory=dict)  # participante y supervisor (people.resolve)
 
     @property
+    def format_version(self):
+        """formatVersion del JSON, o None en los anteriores al formato 1."""
+        return as_int(self.raw.get("formatVersion"))
+
+    @property
+    def app_version(self):
+        return str(self.raw.get("appVersion") or "")
+
+    @property
+    def end_reason(self):
+        return str(self.raw.get("endReason") or "")
+
+    @property
     def legacy(self):
-        """Formato anterior al 06/10/2026: el visor aún no mandaba su código."""
-        return "deviceId" not in self.raw
+        """JSON anterior al formato 1: sin formatVersion. Se ve, pero no entra en el análisis."""
+        return self.format_version is None
 
     @property
     def left_out(self):
@@ -271,6 +305,10 @@ def build_run(file):
             ended_at=parse_utc(raw.get("endedUtc")),
             events=tuple(e for e in events if isinstance(e, dict)) if isinstance(events, list) else (),
             timed_out=as_flag(raw.get("timedOut")),
+            end_reason=str(raw.get("endReason") or ""),
+            challenge_started_at=parse_utc(raw.get("challengeStartedUtc")),
+            paused_seconds=as_float(raw.get("pausedSeconds")),
+            pauses=tuple(p for p in raw.get("pauses") if isinstance(p, dict)) if isinstance(raw.get("pauses"), list) else (),
         )
     pin = data.get("pin")
     return Run(

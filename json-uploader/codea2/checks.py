@@ -9,7 +9,7 @@ y los que ponen en duda el cronómetro dejan el tiempo fuera de MC2 (metrics.TIM
 from collections import defaultdict
 from datetime import timedelta
 
-from .model import Issue, as_flag, as_float, as_int, is_selected, parse_utc
+from .model import END_REASONS, FORMAT, Issue, as_flag, as_float, as_int, is_selected, parse_utc
 
 # Margen para dar un evento por posterior al fin de su escenario. Hacia el inicio no hay
 # margen: el reto se abre antes de la narración, así que un evento anterior, aunque sea
@@ -25,6 +25,18 @@ _IDLE_TOLERANCE = 60.0
 # Dos eventos idénticos más juntos que esto son con toda probabilidad un doble registro
 _DOUBLE = timedelta(seconds=0.5)
 
+# Formato 1: margen para totalSeconds = endedUtc − challengeStartedUtc − pausedSeconds
+_BALANCE_TOLERANCE = 1.0
+
+# Formato 1: un evento cuya hora retrocede más que esto respecto al anterior en orden de seq
+_ORDER_TOLERANCE = timedelta(seconds=0.5)
+
+
+def seq_of(event):
+    """El seq de un evento (formato 1), o None si no trae uno válido."""
+    value = event.get("seq")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
 
 def check_run(run):
     issues = []
@@ -37,6 +49,12 @@ def check_run(run):
                             "puede faltar el final de la sesión.")
     if run.pin and run.session_id is not None and run.file.name != run.expected_name:
         add("nombre_distinto", f"El nombre del archivo no coincide con su contenido: sería {run.expected_name}.")
+    if run.format_version is not None and run.format_version != FORMAT:
+        add("formato", f"formatVersion {run.format_version}: este servidor lee el formato {FORMAT}. Lo que "
+                       "haya cambiado puede quedar sin leer.")
+    if run.format_version is not None and run.end_reason not in ("completed", "quit", "appClosed"):
+        add("sin_motivo_cierre", "La sesión no trae endReason: la app se cerró sin cerrar la sesión o el "
+                                 "archivo se subió a mitad de partida.")
     if run.difficulty not in (1, 2):
         add("dificultad", f"Dificultad desconocida ({run.raw.get('difficulty')!r}): se esperaba 1 o 2.")
     if run.started_at is None:
@@ -95,20 +113,27 @@ def _check_scenario(run, number, scenario, add):
     if scenario.completed and scenario.timed_out:
         add("agotado_y_completado", "Figura a la vez como completado y con el tiempo agotado.", number)
 
+    if run.format_version is not None and scenario.end_reason not in END_REASONS:
+        add("sin_motivo_cierre", f"endReason {scenario.end_reason!r}: se esperaba uno de "
+                                 f"{', '.join(END_REASONS)}.", number)
+
     stamps = [parse_utc(e.get("timestamp")) for e in events]
-    if scenario.started_at:
-        early = sum(1 for t in stamps if t and t < scenario.started_at)
+    start = scenario.challenge_start
+    if start:
+        early = sum(1 for t in stamps if t and t < start)
         if early:
-            add("evento_antes", f"{early} evento(s) con hora anterior al inicio del escenario: "
-                                "el reto se abrió después de que el niño empezara, y totalSeconds "
-                                "se queda corto.", number)
+            since = "del reto (challengeStartedUtc)" if scenario.challenge_started_at else "del escenario"
+            add("evento_antes", f"{early} evento(s) con hora anterior al inicio {since}: el reto se abrió "
+                                "después de que el niño empezara, y totalSeconds se queda corto.", number)
     if scenario.ended_at:
         late = sum(1 for t in stamps if t and t > scenario.ended_at + _SLACK)
         if late:
             add("evento_despues", f"{late} evento(s) con hora posterior al fin del escenario.", number)
 
     clock, total = scenario.clock_seconds, scenario.total_seconds
-    if scenario.completed and clock is not None and total is not None:
+    if scenario.challenge_started_at:
+        _check_balance(scenario, number, add)
+    elif scenario.completed and clock is not None and total is not None:
         if clock - total > _CLOCK_TOLERANCE:
             # El cronómetro del juego se para con el visor en pausa: totalSeconds es el tiempo de
             # juego y sigue valiendo para MC2. Se avisa solo para que conste
@@ -129,7 +154,39 @@ def _check_scenario(run, number, scenario, add):
                                   "cronómetro antes de usar el tiempo.", number)
 
     _check_counters(scenario, number, events, add)
-    _check_doubles(scenario, number, add)
+    if events and all(seq_of(e) is not None for e in events):
+        _check_seq(scenario, number, add)
+    else:
+        _check_doubles(scenario, number, add)
+
+
+def _check_balance(scenario, number, add):
+    """Formato 1: totalSeconds = endedUtc − challengeStartedUtc − pausedSeconds (A2.4 del prompt)."""
+    paused, total = scenario.paused_seconds or 0.0, scenario.total_seconds
+    if paused > 0:
+        add("pausa", f"El reto estuvo en pausa {paused:.1f} s ({len(scenario.pauses)} pausa(s)). El cronómetro no "
+                     "la cuenta: el tiempo vale para MC2.", number)
+    if not scenario.completed or scenario.ended_at is None or total is None:
+        return
+    expected = (scenario.ended_at - scenario.challenge_started_at).total_seconds() - paused
+    if abs(total - expected) > _BALANCE_TOLERANCE:
+        add("tiempo_incoherente", f"totalSeconds ({total:.1f} s) no cuadra con endedUtc − challengeStartedUtc − "
+                                  f"pausedSeconds ({expected:.1f} s): el cronómetro no mide lo que dice.", number)
+
+
+def _check_seq(scenario, number, add):
+    """Formato 1: un seq repetido es el mismo evento escrito dos veces; cuenta una sola vez."""
+    seqs = [seq_of(e) for e in scenario.events]
+    repeated = len(seqs) - len(set(seqs))
+    if repeated:
+        add("duplicado_tecnico", f"{repeated} evento(s) con un seq repetido: es el mismo evento escrito dos veces "
+                                 "y cuenta una sola vez.", number)
+    ordered = sorted(scenario.events, key=seq_of)
+    stamps = [parse_utc(e.get("timestamp")) for e in ordered]
+    backwards = sum(1 for a, b in zip(stamps, stamps[1:]) if a and b and b < a - _ORDER_TOLERANCE)
+    if backwards:
+        add("orden_distinto", f"En {backwards} caso(s) la hora retrocede al seguir el orden de seq: se cuenta por "
+                              "seq, pero hay que revisar cuál de los dos está mal.", number)
 
 
 def _fingerprint(event):
@@ -168,6 +225,10 @@ def _check_counters(scenario, number, events, add):
     if number == 1:
         failed = sum(1 for e in events if e.get("solved") in (0, False, "0", "false", "False"))
         mismatch("failedAttempts", failed, "ejecución(es) con solved = 0")
+        unexplained = sum(1 for e in events if "failReason" in e and e.get("solved") in (0, False)
+                          and not str(e.get("failReason") or "").strip())
+        if unexplained:
+            add("sin_motivo_fallo", f"{unexplained} ejecución(es) con solved = 0 sin failReason.", number)
     elif number == 2:
         wrong = sum(1 for e in events if is_selected(e) and not as_flag(e.get("correct")))
         mismatch("wrongSelections", wrong, "selección(es) incorrecta(s)")

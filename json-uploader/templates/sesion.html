@@ -25,7 +25,9 @@
       <span class="tag">{{ run.difficulty_label }}</span>
       {% if run.device_id %}<span class="tag" title="Código del visor">Visor {{ run.device_id }}</span>{% endif %}
       {% if run.excluded %}<span class="tag">Excluida del análisis</span>{% endif %}
-      {% if run.legacy %}<span class="tag" title="JSON anterior al 06/10/2026: no entra en el análisis">Formato anterior</span>{% endif %}
+      {% if run.legacy %}<span class="tag" title="JSON sin formatVersion, anterior al formato 1: no entra en el análisis">Formato anterior</span>{% else %}<span class="tag" title="formatVersion">Formato {{ run.format_version }}</span>{% endif %}
+      {% if run.app_version %}<span class="tag" title="appVersion">App {{ run.app_version }}</span>{% endif %}
+      {% if run.end_reason and run.end_reason != 'completed' %}<span class="tag" title="endReason de la sesión">Cierre: {{ run.end_reason }}</span>{% endif %}
       {% if run.person.pinCorrected %}<span class="tag" title="El visor mandó el PIN {{ run.person.visorPin }}">PIN corregido: {{ run.person.participant }}</span>{% endif %}
       {% if can_edit and run.person.participantName %}<span class="tag" title="Estudiante {{ run.person.participant }}">{{ run.person.participantName }}</span>{% endif %}
       {% if run.person.supervisorName %}<span class="tag" title="Supervisor {{ run.person.supervisor }}">{{ run.person.supervisorName }}</span>{% endif %}
@@ -98,6 +100,8 @@
       <h3>{{ meta.short }} · {{ meta.name }}</h3>
       {% if scenario.completed %}<span class="status ok">Completado</span>
       {% elif scenario.timed_out %}<span class="status neutral">Tiempo de la sala agotado</span>
+      {% elif scenario.end_reason == 'abandoned' %}<span class="status neutral">Abandonado</span>
+      {% elif scenario.end_reason == 'appClosed' %}<span class="status warn">La app se cerró</span>
       {% elif scenario.started %}<span class="status neutral">Iniciado, sin completar</span>
       {% else %}<span class="sub">No se inició</span>{% endif %}
     </div>
@@ -114,13 +118,17 @@
       {% endif %}
       {% if number == 1 %}
       <li title="{{ DEFINITIONS.E1B.rule }}"><span>E1B · F de N</span>{{ m.F }} de {{ m.N }} · {{ value(m.PF, ' %') }}</li>
+      {% if number == 1 and m.reasons %}
+      <li title="{{ DEFINITIONS.E1C.rule }}"><span>E1C · motivos de fallo</span>{% for key, label in FAIL_REASONS.items() if m.reasons[key] %}{{ label|lower }} {{ m.reasons[key] }}{{ ' · ' if not loop.last }}{% else %}ninguno{% endfor %}{% if m.reasons.unknown %} · sin motivo {{ m.reasons.unknown }}{% endif %}</li>
+      {% endif %}
       {% elif number == 3 %}
       <li title="Ejecuciones con solved = 0: sin resolución registrada, no fallos"><span>E3A · sin resolución</span>{{ m.unsolved }}</li>
+      <li title="{{ DEFINITIONS.E3C.rule }}"><span>E3C · ajustadas</span>{% if m.adjustEvaluable %}{{ m.adjusted }} de {{ m.adjustEvaluable }} · mediana |d| {{ m.adjustMedian|num }}{% if m.optimal is not none %} · {{ 'resolución óptima' if m.optimal else 'no óptima' }}{% endif %}{% else %}sin dato{% endif %}</li>
       <li title="{{ DEFINITIONS.E3B.rule }}"><span>E3B · C</span>{{ m.C if m.C is not none else 'sin dato' }} ({{ m.pairs }} pares evaluables, {{ m.pairsExcluded }} excluidos)</li>
       {% else %}
       <li title="{{ DEFINITIONS[meta.short ~ 'A'].rule }}"><span>{{ meta.short }}A · N</span>{{ m.N }}</li>
       <li title="{{ DEFINITIONS[meta.short ~ 'B'].rule }}"><span>{{ meta.short }}B · F de N</span>{{ m.F }} de {{ m.N }} · {{ value(m.PF, ' %') }}</li>
-      <li title="{{ DEFINITIONS[meta.short ~ 'C'].rule }}"><span>{{ meta.short }}C · A de M</span>{{ m.A }} de {{ m.M }} · {{ value(m.P1, ' %') }}{% if number == 2 %} · cobertura {{ m.M }} de 3{% endif %}</li>
+      <li title="{{ DEFINITIONS[meta.short ~ 'C'].rule }}"><span>{{ meta.short }}C · A de M</span>{{ m.A }} de {{ m.M }} · {{ value(m.P1, ' %') }}{% if m.required %} · cobertura {{ m.M }} de {{ m.required }}{% endif %}</li>
       {% endif %}
       {% if m.consistent is not none %}
       <li title="Control de consistencia (sección 8.4)"><span>F frente al contador</span>{% if m.consistent %}coincide ({{ m.control }}){% else %}<span class="status warn">no coincide: el contador vale {{ m.control }}</span>{% endif %}</li>
@@ -129,6 +137,9 @@
     </ul>
     <ul class="pairs" title="Contadores de la aplicación, tal como vienen en el JSON">
       <li><span>Inicio</span>{{ scenario.started_at|dt('%H:%M:%S') }}</li>
+      {% if scenario.challenge_started_at %}<li title="challengeStartedUtc: desde cuándo el reto acepta acciones"><span>Inicio del reto</span>{{ scenario.challenge_started_at|dt('%H:%M:%S') }}</li>{% endif %}
+      {% if scenario.paused_seconds %}<li title="{% for p in scenario.pauses %}{{ p.reason or 'pausa' }}{{ ', ' if not loop.last }}{% endfor %}"><span>En pausa</span>{{ scenario.paused_seconds|secs }} ({{ scenario.pauses|length }})</li>{% endif %}
+      {% if scenario.end_reason %}<li title="endReason"><span>Cierre</span>{{ scenario.end_reason }}</li>{% endif %}
       {% for key in meta.counters if m.counters[key] is not none %}
       <li title="{{ key }}: {{ COUNTER_DOCS[key] }}"><span>{{ COUNTER_LABELS[key] }}</span>{{ m.counters[key] }}</li>
       {% endfor %}
@@ -155,12 +166,12 @@
         <table class="data compact">
           <thead>
             <tr>
-              <th class="n" title="Orden por timestamp; entre paréntesis, la posición en el JSON">#</th>
+              <th class="n" title="Orden en que se cuenta: por seq o, sin él, por hora; entre paréntesis, la posición en el JSON">#</th>
               <th>Hora</th>
               <th class="n" title="Segundos desde el inicio del escenario">Desde el inicio</th>
               {% if number in (1, 3) %}
               <th>Secuencia</th>
-              {% if number == 3 %}<th class="n">Repeticiones</th><th>Objeto</th>{% endif %}
+              {% if number == 3 %}<th class="n">Repeticiones</th><th>Objeto</th><th class="n" title="remaining: objetos de ese tipo que quedaban">Quedaban</th><th class="n" title="E3C · repetitions − remaining">d</th>{% endif %}
               {% elif number == 2 %}<th>Módulo</th><th>Opción</th>
               {% else %}<th>Receptáculo</th><th>Chip</th>{% endif %}
               <th>Resultado</th>
@@ -175,10 +186,10 @@
               <td class="n">{{ scenario.offset(row.event)|secs }}</td>
               {% if number in (1, 3) %}
               <td>{{ ui.blocks(row.event.sequence if row.event.sequence is iterable and row.event.sequence is not string else []) }}</td>
-              {% if number == 3 %}<td class="n">{{ row.event.repetitions if row.event.repetitions is not none else '—' }}</td><td>{{ row.event.itemType or '(vacío)' }}</td>{% endif %}
+              {% if number == 3 %}<td class="n">{{ row.event.repetitions if row.event.repetitions is not none else '—' }}</td><td>{{ row.event.itemType or '(vacío)' }}</td><td class="n">{{ row.event.remaining if row.event.remaining is number and row.event.remaining >= 0 else '—' }}</td><td class="n">{{ row.deviation if row.deviation is not none else '—' }}</td>{% endif %}
               {% elif number == 2 %}<td>{{ row.event.module }}</td><td>{{ row.event.option }}</td>
               {% else %}<td><code>{{ row.event.socket }}</code></td><td><code>{{ row.event.chip }}</code></td>{% endif %}
-              <td>{{ result(row, number) }}{% if row.first %} <span class="tag" title="Primera decisión evaluable de este {{ meta.unit_label|lower }}">1.ª</span>{% endif %}</td>
+              <td>{{ result(row, number) }}{% if row.event.failReason %} <span class="sub">({{ FAIL_REASONS.get(row.event.failReason, row.event.failReason)|lower }})</span>{% endif %}{% if row.duplicate %} <span class="status warn" title="Repite el seq {{ row.seq }}: duplicado técnico">duplicado</span>{% endif %}{% if row.first %} <span class="tag" title="Primera decisión evaluable de este {{ meta.unit_label|lower }}">1.ª</span>{% endif %}</td>
               <td>{{ 'sí' if row.counted else 'no' }}</td>
             </tr>
             {% endfor %}

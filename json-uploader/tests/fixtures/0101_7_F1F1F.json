@@ -1,0 +1,104 @@
+{
+  "formatVersion": 1,
+  "appVersion": "1.5.0",
+  "pin": "0101",
+  "deviceId": "F1F1F",
+  "sessionId": 7,
+  "difficulty": 1,
+  "startedUtc": "2026-11-20T15:00:00.000Z",
+  "endedUtc": "2026-11-20T15:07:30.000Z",
+  "endReason": "completed",
+  "totalSeconds": 440.0,
+  "escenario1": {
+    "started": true, "completed": true, "timedOut": false, "endReason": "completed",
+    "startedUtc": "2026-11-20T15:00:30.000Z",
+    "challengeStartedUtc": "2026-11-20T15:00:40.000Z",
+    "endedUtc": "2026-11-20T15:02:00.000Z",
+    "totalSeconds": 80.0, "pausedSeconds": 0.0, "pauses": [],
+    "failedAttempts": 2, "blocksGrabbed": 14, "blocksConnected": 12, "blockResets": 1,
+    "errorCollisionBot": 1, "errorInvalidUse": 0,
+    "attempts": [
+      {"seq": 1, "sequence": ["Avanzar", "Girar Derecha"], "solved": 0, "failReason": "incompleteSequence",
+       "solutionPercent": 25, "durationSeconds": 20.0, "timestamp": "2026-11-20T15:01:00.000Z"},
+      {"seq": 2, "sequence": ["Avanzar", "Girar Derecha", "Avanzar 2", "Girar Izquierda"], "solved": 0,
+       "failReason": "collision", "solutionPercent": 50, "durationSeconds": 25.0,
+       "timestamp": "2026-11-20T15:01:30.000Z"},
+      {"seq": 3, "sequence": ["Avanzar", "Girar Derecha", "Avanzar 2", "Girar Derecha", "Avanzar 2", "Girar Izquierda", "Avanzar", "Usar"],
+       "solved": 1, "failReason": "", "solutionPercent": 100, "durationSeconds": 20.0,
+       "timestamp": "2026-11-20T15:01:55.000Z"}
+    ]
+  },
+  "escenario2": {
+    "started": true, "completed": true, "timedOut": false, "endReason": "completed",
+    "startedUtc": "2026-11-20T15:02:10.000Z",
+    "challengeStartedUtc": "2026-11-20T15:02:20.000Z",
+    "endedUtc": "2026-11-20T15:04:00.000Z",
+    "totalSeconds": 90.0, "pausedSeconds": 10.0,
+    "pauses": [{"startUtc": "2026-11-20T15:03:00.000Z", "endUtc": "2026-11-20T15:03:10.000Z", "reason": "headsetRemoved"}],
+    "failedAttempts": 0, "wrongSelections": 2,
+    "modulesRequired": ["enfriamiento", "generadores", "motores"],
+    "selections": [
+      {"seq": 4, "module": "enfriamiento", "option": "Agregar gasolina", "selected": 1, "correct": 0,
+       "durationSeconds": 10.0, "timestamp": "2026-11-20T15:02:30.000Z"},
+      {"seq": 5, "module": "enfriamiento", "option": "Agregar gasolina", "selected": 0, "correct": 0,
+       "durationSeconds": 5.0, "timestamp": "2026-11-20T15:02:35.000Z"},
+      {"seq": 6, "module": "enfriamiento", "option": "Agregar agua", "selected": 1, "correct": 1,
+       "durationSeconds": 5.0, "timestamp": "2026-11-20T15:02:40.000Z"},
+      {"seq": 7, "module": "generadores", "option": "Conectar una batería cargada", "selected": 1, "correct": 1,
+       "durationSeconds": 30.0, "timestamp": "2026-11-20T15:03:20.000Z"},
+      {"seq": 8, "module": "motores", "option": "Encender el ventilador", "selected": 1, "correct": 0,
+       "durationSeconds": 20.0, "timestamp": "2026-11-20T15:03:40.000Z"},
+      {"seq": 9, "module": "motores", "option": "Agregar gasolina", "selected": 1, "correct": 1,
+       "durationSeconds": 10.0, "timestamp": "2026-11-20T15:03:50.000Z"}
+    ],
+    "attempts": [
+      {"seq": 10, "module": "motores", "selection": ["Agregar gasolina"], "correctSelected": 1, "wrongSelected": 0,
+       "solved": 1, "solutionPercent": 100, "durationSeconds": 5.0, "timestamp": "2026-11-20T15:03:55.000Z"}
+    ]
+  },
+  "escenario3": {
+    "started": true, "completed": true, "timedOut": false, "endReason": "completed",
+    "startedUtc": "2026-11-20T15:04:10.000Z",
+    "challengeStartedUtc": "2026-11-20T15:04:20.000Z",
+    "endedUtc": "2026-11-20T15:06:00.000Z",
+    "totalSeconds": 100.0, "pausedSeconds": 0.0, "pauses": [],
+    "blocksGrabbed": 5, "blocksConnected": 4, "errorInvalidCommand": 1, "errorCollisionBot": 0,
+    "itemsRequired": [{"itemType": "Caja", "count": 7}, {"itemType": "Barril", "count": 3}],
+    "attempts": [
+      {"seq": 11, "sequence": ["Recoger", "Girar al destino", "Soltar", "Volver"], "repetitions": 5, "itemType": "Caja",
+       "remaining": 7, "moved": 5, "phaseCompleted": 0, "solved": 0, "durationSeconds": 30.0,
+       "timestamp": "2026-11-20T15:04:50.000Z"},
+      {"seq": 12, "sequence": ["Recoger", "Girar al destino", "Soltar", "Volver"], "repetitions": 2, "itemType": "Caja",
+       "remaining": 2, "moved": 2, "phaseCompleted": 1, "solved": 0, "durationSeconds": 20.0,
+       "timestamp": "2026-11-20T15:05:20.000Z"},
+      {"seq": 13, "sequence": ["Recoger", "Girar al destino", "Soltar", "Volver"], "repetitions": 3, "itemType": "Barril",
+       "remaining": 3, "moved": 3, "phaseCompleted": 1, "solved": 1, "durationSeconds": 25.0,
+       "timestamp": "2026-11-20T15:05:55.000Z"}
+    ]
+  },
+  "escenario4": {
+    "started": true, "completed": true, "timedOut": false, "endReason": "completed",
+    "startedUtc": "2026-11-20T15:06:10.000Z",
+    "challengeStartedUtc": "2026-11-20T15:06:20.000Z",
+    "endedUtc": "2026-11-20T15:07:20.000Z",
+    "totalSeconds": 60.0, "pausedSeconds": 0.0, "pauses": [],
+    "chipsGrabbed": 8, "chipsReleased": 8, "wrongPlacements": 2,
+    "socketsRequired": ["triangulo_circulo", "cuadrado_rombo", "cuadrado_trianguloinv", "circulo_cuadrado"],
+    "placements": [
+      {"seq": 14, "socket": "triangulo_circulo", "chip": "cuadrado_circulo", "correct": 0, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:06:30.000Z"},
+      {"seq": 15, "socket": "triangulo_circulo", "chip": "triangulo_circulo", "correct": 1, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:06:40.000Z"},
+      {"seq": 15, "socket": "triangulo_circulo", "chip": "triangulo_circulo", "correct": 1, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:06:40.200Z"},
+      {"seq": 16, "socket": "cuadrado_rombo", "chip": "cuadrado_rombo", "correct": 1, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:06:50.000Z"},
+      {"seq": 17, "socket": "cuadrado_trianguloinv", "chip": "circulo_rombo", "correct": 0, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:07:00.000Z"},
+      {"seq": 18, "socket": "cuadrado_trianguloinv", "chip": "cuadrado_trianguloinv", "correct": 1, "durationSeconds": 5.0,
+       "timestamp": "2026-11-20T15:07:05.000Z"},
+      {"seq": 19, "socket": "circulo_cuadrado", "chip": "circulo_cuadrado", "correct": 1, "durationSeconds": 10.0,
+       "timestamp": "2026-11-20T15:07:15.000Z"}
+    ]
+  }
+}

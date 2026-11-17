@@ -8,16 +8,19 @@ Reglas comunes (secciones 1.1, 2 y 8):
 - La unidad es una sesión en un escenario y una dificultad. Las dificultades no se mezclan.
 - Lo que no se puede calcular queda en None («sin dato»), nunca en cero.
 - Cada porcentaje conserva numerador y denominador, y se redondea a un decimal al final.
-- Los eventos se ordenan por timestamp, con el orden del JSON como desempate.
+- Los eventos se cuentan en orden de seq (formato 1); un seq repetido es un duplicado técnico y
+  cuenta una vez. Sin seq, se ordenan por timestamp con el orden del JSON como desempate.
 - Los contadores de la aplicación se conservan aparte: no sustituyen a lo contado en la lista.
 - En el escenario 3 no hay tasa de fallos: solved = 0 es una ejecución sin resolución
-  registrada, no un fallo, hasta validar su significado.
+  registrada. E3C mide el ajuste de las repeticiones a los objetos que quedaban (aprobado por el
+  equipo docente el 17/11/2026, en lugar de los contadores de error).
 """
 
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from .checks import seq_of
 from .model import SCENARIOS, as_int, is_selected, parse_utc
 
 
@@ -30,9 +33,10 @@ class Definition:
 
 
 DEFINITIONS = {
-    "MC1": Definition("MC1", "Logro final y porcentaje de finalización", "started, completed, timedOut",
-                      "G = 1 si completó y 0 si no. Fuera del denominador: no iniciados y escenarios sin cierre "
-                      "confirmado. PG = completados / evaluables × 100."),
+    "MC1": Definition("MC1", "Logro final y porcentaje de finalización", "started, completed, endReason",
+                      "G = 1 si completó; 0 si agotó el tiempo o lo abandonó. Fuera del denominador: no iniciados, "
+                      "interrupciones técnicas (appClosed) y escenarios sin cierre confirmado. "
+                      "PG = completados / evaluables × 100."),
     "MC2": Definition("MC2", "Tiempo registrado", "totalSeconds",
                       "totalSeconds en segundos, tal como lo registra la aplicación. No es tiempo activo ni de "
                       "razonamiento. Solo con el escenario completado y el cronómetro sin avisos."),
@@ -41,32 +45,33 @@ DEFINITIONS = {
                       "queda vacío."),
     "E1B": Definition("E1B", "Fallos y porcentaje de intentos fallidos", "attempts[].solved, failedAttempts",
                       "F = ejecuciones con solved = 0. PF = F / N × 100. Se contrasta con failedAttempts."),
-    "E1C": Definition("E1C", "Errores por tipo", "errorCollisionBot, errorIncompleteSequence, errorInvalidCommand, "
-                                                 "errorInvalidUse",
-                      "Cada contador por separado. No se suman entre sí ni con F."),
+    "E1C": Definition("E1C", "Errores por tipo", "attempts[].failReason, errorCollisionBot, errorInvalidUse",
+                      "Ejecuciones fallidas por motivo (colisión, uso inválido, secuencia incompleta, otro). Los "
+                      "contadores de la aplicación, aparte: no se suman entre sí ni con F."),
     "E2A": Definition("E2A", "Decisiones seleccionadas", "selections[].selected, module",
                       "N = selecciones con selected = 1, en total y por módulo. Las deselecciones no cuentan."),
     "E2B": Definition("E2B", "Elecciones incorrectas y porcentaje de error", "selections[].correct, wrongSelections",
                       "F = selecciones con correct = 0. PF = F / N × 100. Se contrasta con wrongSelections."),
     "E2C": Definition("E2C", "Primer acierto por módulo", "selections[].module, correct, timestamp",
                       "A = módulos cuya primera selección fue correcta; M = módulos con primera selección. "
-                      "P1 = A / M × 100, con la cobertura M de 3."),
+                      "P1 = A / M × 100, con la cobertura M frente a modulesRequired."),
     "E3A": Definition("E3A", "Ejecuciones hasta la primera resolución registrada", "attempts[].solved, completed",
                       "N = ejecuciones con solved 0 o 1; K = posición del primer 1. Un 0 es una ejecución sin "
                       "resolución registrada, no un fallo."),
     "E3B": Definition("E3B", "Cambios del plan entre ejecuciones", "attempts[].sequence, repetitions, itemType",
                       "C = pares consecutivos con algún cambio, solo entre ejecuciones con los tres datos. Un "
                       "itemType vacío excluye el par."),
-    "E3C": Definition("E3C", "Errores reportados por la aplicación", "failedAttempts, errorCollisionBot, "
-                                                                   "errorIncompleteSequence, errorInvalidCommand",
-                      "Cada contador por separado. Sin tasa de fallos hasta validar qué incrementa failedAttempts."),
+    "E3C": Definition("E3C", "Ajuste de repeticiones", "attempts[].repetitions, itemType, remaining, itemsRequired",
+                      "d = repetitions − remaining en cada ejecución con tipo de objeto; 0 es una ejecución ajustada. "
+                      "Ejecuciones ajustadas, mediana de |d| y resolución óptima: una ejecución por tipo, todas con "
+                      "d = 0. Sin tasa de fallos."),
     "E4A": Definition("E4A", "Colocaciones evaluadas", "placements[].correct, socket",
                       "N = colocaciones con correct 0 o 1, en total y por receptáculo. Agarrar o soltar no cuenta."),
     "E4B": Definition("E4B", "Colocaciones incorrectas y porcentaje de error", "placements[].correct, wrongPlacements",
                       "F = colocaciones con correct = 0. PF = F / N × 100. Se contrasta con wrongPlacements."),
     "E4C": Definition("E4C", "Primer acierto por receptáculo", "placements[].socket, correct, timestamp",
                       "A = receptáculos cuya primera colocación fue correcta; M = receptáculos con primera "
-                      "colocación. P1 = A / M × 100."),
+                      "colocación. P1 = A / M × 100, con la cobertura M frente a socketsRequired."),
 }
 
 # Las métricas de cada escenario, en el orden del documento
@@ -80,15 +85,23 @@ BY_SCENARIO = {
 # El contador de la aplicación con que se contrasta F en cada escenario (sección 8.4)
 CONTROL = {1: "failedAttempts", 2: "wrongSelections", 4: "wrongPlacements"}
 
-# Los tres módulos de la reparación (sección 4)
+# Los tres módulos de la reparación (sección 4), si el JSON no trae modulesRequired
 MODULES = ("enfriamiento", "generadores", "motores")
+
+# Lo que pide la versión del juego, en el formato 1
+REQUIRED = {2: "modulesRequired", 4: "socketsRequired"}
+
+# Motivos de fallo de una ejecución del escenario 1 (formato 1)
+FAIL_REASONS = {"collision": "Colisión", "invalidUse": "Uso inválido", "incompleteSequence": "Secuencia incompleta",
+                "other": "Otro"}
 
 # Avisos que dejan el cronómetro de un escenario sin validar (sección 8.5). No se corrige nada
 TIME_ISSUES = {
-    "evento_antes": "hay un evento anterior al inicio del escenario",
+    "evento_antes": "hay un evento anterior al inicio del reto",
     "evento_despues": "hay un evento posterior al fin del escenario",
     "tiempo_distinto": "totalSeconds supera al reloj entre inicio y fin",
     "duracion_mayor": "un evento dura más que el escenario",
+    "tiempo_incoherente": "totalSeconds no cuadra con inicio del reto, fin y pausas",
 }
 
 _END = datetime.max.replace(tzinfo=timezone.utc)
@@ -111,31 +124,50 @@ def outcome(event, key):
     return None
 
 
-def ordered(events):
-    """Los eventos por timestamp, con el orden del JSON como desempate (sección 8.3).
+def ordered(events, with_duplicates=False):
+    """Los eventos en el orden en que se cuentan (sección 8.3).
 
-    Si alguno no trae una hora válida no se puede ordenar sin suponer: queda el orden del JSON.
+    - Formato 1: por seq. Un seq repetido es el mismo evento escrito dos veces: se queda el primero
+      (con with_duplicates se devuelven todos, para enseñarlos).
+    - Sin seq: por timestamp, con el orden del JSON como desempate. Si alguno no trae una hora
+      válida no se puede ordenar sin suponer: queda el orden del JSON.
     """
+    events = list(events)
+    seqs = [seq_of(e) for e in events]
+    if events and all(seq is not None for seq in seqs):
+        result = [e for _, _, e in sorted(zip(seqs, range(len(events)), events), key=lambda t: (t[0], t[1]))]
+        if with_duplicates:
+            return result
+        seen, unique = set(), []
+        for event in result:
+            if seq_of(event) not in seen:
+                seen.add(seq_of(event))
+                unique.append(event)
+        return unique
     stamps = [parse_utc(e.get("timestamp")) for e in events]
     if any(stamp is None for stamp in stamps):
-        return list(events)
+        return events
     return [e for _, _, e in sorted(zip(stamps, range(len(events)), events), key=lambda t: (t[0], t[1]))]
 
 
 def event_rows(scenario):
     """Los eventos de un escenario en el orden en que se cuentan, con lo que decide cada uno.
 
-    [{order, index, at, event, result, selected, counted, first, unit}]: result es solved o
-    correct; counted, si entra en N; first, si es la primera decisión de su módulo o receptáculo.
+    [{order, index, at, event, result, selected, counted, first, unit, duplicate, deviation}]:
+    result es solved o correct; counted, si entra en N; first, si es la primera decisión de su
+    módulo o receptáculo; duplicate, si repite el seq de otro; deviation, la d de E3C.
     """
     meta = scenario.meta
     key = "solved" if meta.events_key == "attempts" else "correct"
     original = {id(e): i for i, e in enumerate(scenario.events, start=1)}
-    rows, seen = [], set()
-    for order, event in enumerate(ordered(scenario.events), start=1):
+    rows, seen, seqs = [], set(), set()
+    for order, event in enumerate(ordered(scenario.events, with_duplicates=True), start=1):
+        seq = seq_of(event)
+        duplicate = seq is not None and seq in seqs
+        seqs.add(seq)
         result = outcome(event, key)
         selected = is_selected(event) if meta.number == 2 else None
-        counted = scenario.started and result is not None and selected is not False
+        counted = scenario.started and result is not None and selected is not False and not duplicate
         unit = str(event.get(meta.unit_key) or "").strip() if meta.unit_key else ""
         first = None
         if unit and counted:
@@ -143,7 +175,8 @@ def event_rows(scenario):
             seen.add(unit)
         rows.append({"order": order, "index": original[id(event)], "at": parse_utc(event.get("timestamp")),
                      "event": event, "result": result, "selected": selected, "counted": counted,
-                     "first": first, "unit": unit})
+                     "first": first, "unit": unit, "duplicate": duplicate, "seq": seq,
+                     "deviation": deviation(event) if meta.number == 3 else None})
     return rows
 
 
@@ -197,13 +230,41 @@ def plan_changes(events):
     return changes, len(evaluable), len(pairs) - len(evaluable)
 
 
+def deviation(event):
+    """E3C: d = repetitions − remaining de una ejecución, o None si falta el tipo o algún número."""
+    repetitions, left = as_int(event.get("repetitions")), as_int(event.get("remaining"))
+    if repetitions is None or left is None or left < 0 or not str(event.get("itemType") or "").strip():
+        return None
+    return repetitions - left
+
+
+def adjustment(events, required, completed):
+    """E3C: (ajustadas, evaluables, mediana de |d|, óptima).
+
+    Óptima es una ejecución por cada tipo de itemsRequired, todas con d = 0. Solo se valora en un
+    escenario completado y con itemsRequired; si no, None.
+    """
+    deviations = [deviation(e) for e in events]
+    evaluable = [d for d in deviations if d is not None]
+    median = describe(abs(d) for d in evaluable)["median"]
+    optimal = None
+    types = [str(r.get("itemType") or "").strip() for r in required or () if isinstance(r, dict)]
+    if completed and types:
+        played = [str(e.get("itemType") or "").strip() for e in events]
+        optimal = int(len(events) == len(types) and sorted(played) == sorted(types)
+                      and all(d == 0 for d in deviations))
+    return sum(1 for d in evaluable if d == 0), len(evaluable), median, optimal
+
+
 def measure(run, number):
     """Las métricas de una sesión en un escenario. Lo que no aplica o no se puede calcular, None."""
     scenario, meta = run.scenarios[number], SCENARIOS[number]
     row = dict.fromkeys(("G", "seconds", "recorded", "N", "K", "F", "PF", "unsolved", "A", "M", "P1",
-                         "C", "pairs", "pairsExcluded", "control", "consistent"))
+                         "C", "pairs", "pairsExcluded", "control", "consistent", "required", "reasons",
+                         "adjusted", "adjustEvaluable", "adjustShare", "adjustMedian", "optimal"))
     row.update(run=run, number=number, meta=meta, started=scenario.started, completed=scenario.completed,
                timedOut=scenario.timed_out if "timedOut" in scenario.raw else None,
+               endReason=scenario.end_reason, pausedSeconds=scenario.paused_seconds,
                G_why="", time_why="", units=[], events=[],
                counters={key: scenario.counter(key) for key in meta.counters})
 
@@ -212,8 +273,13 @@ def measure(run, number):
         row["G_why"] = "no iniciado"
     elif scenario.completed:
         row["G"] = 1
-    elif scenario.timed_out or run.ended_at:
-        # La sala agotó su tiempo, o la sesión se cerró con el escenario sin completar: resultado final
+    elif scenario.timed_out or scenario.end_reason in ("timedOut", "abandoned"):
+        # La sala agotó su tiempo o el jugador la dejó: resultado final
+        row["G"] = 0
+    elif scenario.end_reason == "appClosed":
+        row["G_why"] = "interrupción técnica"
+    elif run.format_version is None and run.ended_at:
+        # Antes del formato 1 no hay endReason: una sesión cerrada con el escenario a medias es un resultado
         row["G"] = 0
     else:
         row["G_why"] = "sin cierre confirmado"
@@ -248,10 +314,19 @@ def measure(run, number):
             # E1B
             row["F"] = solved.count(0)
             row["PF"] = percent(row["F"], row["N"])
+            # E1C: motivo de cada ejecución fallida, si el JSON lo trae (formato 1)
+            failed = [e for e in events if outcome(e, "solved") == 0]
+            if any("failReason" in e for e in events):
+                reasons = Counter(str(e.get("failReason") or "").strip() for e in failed)
+                row["reasons"] = {key: reasons.get(key, 0) for key in FAIL_REASONS}
+                row["reasons"]["unknown"] = sum(n for key, n in reasons.items() if key not in FAIL_REASONS)
         else:
-            # E3B; las ejecuciones sin resolución registrada se cuentan, sin tasa
+            # E3A–E3C; las ejecuciones sin resolución registrada se cuentan, sin tasa
             row["unsolved"] = solved.count(0)
             row["C"], row["pairs"], row["pairsExcluded"] = plan_changes(events)
+            row["adjusted"], row["adjustEvaluable"], row["adjustMedian"], row["optimal"] = adjustment(
+                events, scenario.required("itemsRequired"), scenario.completed)
+            row["adjustShare"] = percent(row["adjusted"], row["adjustEvaluable"])
     else:
         # E2A–E2C / E4A–E4C
         outcomes = [ok for ok in (outcome(e, "correct") for e in events) if ok is not None]
@@ -261,6 +336,8 @@ def measure(run, number):
         row["M"], row["A"] = len(first), sum(first.values())
         row["P1"] = percent(row["A"], row["M"])
         row["units"] = by_unit(events, meta.unit_key)
+        listed = scenario.required(REQUIRED[number])
+        row["required"] = len(listed) if listed else len(MODULES) if number == 2 else None
 
     # Control de consistencia: F frente al contador de la aplicación (sección 8.4)
     control = CONTROL.get(number)
@@ -335,7 +412,21 @@ def summary(runs, number):
         checked = [r for r in started if r["consistent"] is not None]
         result["consistency"] = {"control": CONTROL[number], "checked": len(checked),
                                  "match": sum(1 for r in checked if r["consistent"])}
+    if number == 1:
+        with_reasons = [r for r in started if r["reasons"] is not None]
+        result["reasons"] = {"sessions": len(with_reasons),
+                             **{key: sum(r["reasons"][key] for r in with_reasons)
+                                for key in (*FAIL_REASONS, "unknown")}}
     if number == 3:
+        evaluable_adjust = [r for r in started if r["adjustEvaluable"]]
+        valued = [r for r in started if r["optimal"] is not None]
+        result["E3C"] = {"sessions": len(evaluable_adjust),
+                         "adjusted": sum(r["adjusted"] for r in evaluable_adjust),
+                         "evaluable": sum(r["adjustEvaluable"] for r in evaluable_adjust),
+                         "share": _rate(evaluable_adjust, "adjusted", "adjustEvaluable", "adjustShare")
+                         if evaluable_adjust else None,
+                         "median": describe(r["adjustMedian"] for r in evaluable_adjust),
+                         "optimal": sum(r["optimal"] for r in valued), "valued": len(valued)}
         result["unsolved"] = describe(r["unsolved"] for r in started)
         result["C"] = {**describe(r["C"] for r in started),
                        "pairs": sum(r["pairs"] or 0 for r in started),
@@ -343,14 +434,13 @@ def summary(runs, number):
                        "without": sum(1 for r in started if r["C"] is None)}
     if meta.unit_key:
         result["P1"] = _rate(started, "A", "M", "P1")
-        if number == 2:
-            required = len(MODULES)
-        else:
-            # Los receptáculos del nivel no vienen en el JSON: son los que cubrió quien lo completó
-            solved = [r["M"] for r in started if r["G"] == 1 and r["M"]]
-            required = max(solved) if solved else None
-        result["P1"]["required"] = required
-        result["P1"]["full"] = sum(1 for r in started if required and r["M"] == required)
+        # Lo que pide la versión viene en el JSON (formato 1). Si no, en E4 son los receptáculos
+        # que cubrió quien completó el nivel
+        solved = [r["M"] for r in started if r["G"] == 1 and r["M"]]
+        inferred = max(solved) if solved else None
+        requireds = {r["required"] or inferred for r in started} - {None}
+        result["P1"]["required"] = requireds.pop() if len(requireds) == 1 else None
+        result["P1"]["full"] = sum(1 for r in started if (r["required"] or inferred) and r["M"] == (r["required"] or inferred))
         result["units"] = _units(started, meta.unit_key, MODULES if number == 2 else ())
     return result
 
@@ -412,15 +502,35 @@ def _first_card(code, rate, units):
 
 
 def _counter_lines(s, keys):
+    """Los contadores de la aplicación que trae el JSON, cada uno por separado."""
     lines = []
     for key in keys:
         stats = s["counters"][key]
         if stats["n"]:
             lines.append((key, f"total {fmt(stats['sum'])} · mediana {fmt(stats['median'])} · "
                                f"{_spread(stats)}"))
-        else:
-            lines.append((key, "el JSON no lo trae"))
+    return lines or [("Contadores de la aplicación", "el JSON no trae ninguno")]
+
+
+def _reason_lines(reasons):
+    if not reasons["sessions"]:
+        return [("Motivos de fallo", "el JSON no trae failReason")]
+    lines = [(f"Fallos · {label}", fmt(reasons[key])) for key, label in FAIL_REASONS.items()]
+    if reasons["unknown"]:
+        lines.append(("Fallos sin motivo", fmt(reasons["unknown"])))
     return lines
+
+
+def _adjust_card(e3c, counters):
+    share = e3c["share"]
+    if not share:
+        return _card("E3C", NO_DATA, "ninguna ejecución con tipo de objeto y objetos restantes", counters)
+    lines = [("Global", f"{fmt_pct(share['global'])} ({e3c['adjusted']} de {e3c['evaluable']} ejecuciones)"),
+             ("Mediana de |d|", f"{fmt(e3c['median']['median'])} · {_spread(e3c['median'])}"),
+             ("Resolución óptima", f"{e3c['optimal']} de {e3c['valued']} sesiones" if e3c["valued"]
+              else "sin itemsRequired o sin completar")]
+    return _card("E3C", fmt_pct(share["mean"]), f"promedio de ejecuciones ajustadas (d = 0) en {e3c['sessions']} sesiones",
+                 lines + counters, ratio=share["mean"] / 100 if share["mean"] is not None else None)
 
 
 def cards(s):
@@ -446,7 +556,8 @@ def cards(s):
                    ("Sin resolución (sin K)", f"{k['without']} de {s['started']}"),
                    ("Ejecuciones N", f"mediana {fmt(n['median'])} · {_spread(n)}")]),
             _rate_card("E1B", s["F"], "ejecuciones", s["consistency"]),
-            _card("E1C", "", "contadores de la aplicación, cada uno por separado", _counter_lines(s, errors)),
+            _card("E1C", "", "ejecuciones fallidas por motivo y contadores de la aplicación, por separado",
+                  _reason_lines(s["reasons"]) + _counter_lines(s, errors)),
         ]
     elif number == 3:
         c = s["C"]
@@ -460,8 +571,7 @@ def cards(s):
                   [("Rango de C", _spread(c)), ("Pares evaluables", str(c["pairs"])),
                    ("Pares excluidos", str(c["excluded"])),
                    ("Sesiones sin pares evaluables", f"{c['without']} de {s['started']}")]),
-            _card("E3C", "", "sin tasa de fallos hasta validar su significado",
-                  _counter_lines(s, ["failedAttempts", *errors])),
+            _adjust_card(s["E3C"], _counter_lines(s, ["failedAttempts", *errors])),
         ]
     else:
         units = "módulos" if number == 2 else "receptáculos"

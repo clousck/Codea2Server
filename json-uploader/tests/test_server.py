@@ -350,11 +350,13 @@ class TablesTest(ServerCase):
 
 
 class CurrentFormatTest(ServerCase):
-    """El formato del 06/10/2026: visor en la raíz, banderas booleanas, sin contadores que repitan una lista."""
+    """El formato del 06/10/2026 (anterior al 1): visor en la raíz, banderas booleanas.
+
+    Sin formatVersion no entra en el análisis por defecto; aquí se analiza para probar su lectura.
+    """
 
     def setUp(self):
         super().setUp()
-        model.INCLUDE_LEGACY = False
         for name in ("0101_5_00000.json", "0102_6_00000.json"):
             self.put(name, (CURRENT / name).read_bytes())
         self.login()
@@ -381,14 +383,15 @@ class CurrentFormatTest(ServerCase):
         for path in ("/?dif=1", "/sesiones", "/sesiones/0101_5_00000", "/datos", "/exportar/todo.xlsx"):
             self.assertEqual(self.status(path), 200, path)
 
-    def test_both_formats_live_together(self):
-        self.put("0103_4.json", sample("prueba_real.json"))
-        # La del formato anterior se guarda y se ve, pero no entra en el análisis
-        self.assertEqual(len(self.rows("sesiones")), 2)
+    def test_only_format_1_enters_the_analysis_by_default(self):
+        model.INCLUDE_LEGACY = False
+        self.put("0101_7_F1F1F.json", sample("0101_7_F1F1F.json"))
+        # Las anteriores al formato 1 se guardan y se ven, pero no entran en el análisis
+        self.assertEqual([r["file"] for r in self.rows("sesiones")], ["0101_7_F1F1F.json"])
         self.assertEqual(len(self.rows("sesiones", "?excluidas=1")), 3)
-        self.assertEqual(self.status("/sesiones/0103_4"), 200)
-        for path in ("/?dif=1", "/datos"):
-            self.assertEqual(self.status(path), 200, path)
+        self.assertEqual(self.status("/sesiones/0101_5_00000"), 200)
+        page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
+        self.assertIn("2 sesiones anteriores al formato 1 no entran", page)
 
     def test_name_must_carry_the_device(self):
         self.put("0101_5.json", (CURRENT / "0101_5_00000.json").read_bytes())
@@ -494,11 +497,10 @@ class DocumentExamplesTest(ServerCase):
 
 
 class CurrentMetricsTest(ServerCase):
-    """Las mismas métricas con el formato actual y lo que no se puede calcular."""
+    """Las mismas métricas con el formato del 06/10/2026 y lo que no se puede calcular."""
 
     def setUp(self):
         super().setUp()
-        model.INCLUDE_LEGACY = False
         for name in ("0101_5_00000.json", "0102_6_00000.json"):
             self.put(name, (CURRENT / name).read_bytes())
         self.login()
@@ -565,9 +567,9 @@ class CurrentMetricsTest(ServerCase):
         self.put("0109_9_00000.json", json.dumps(dict(data, pin="0109", sessionId=9)).encode())
         row = self.analysis()[("0109_9_00000.json", "1")]
         self.assertEqual((row["seconds"], row["recordedSeconds"]), ("", "2.118"))
-        self.assertTrue(row["time_excluded"].startswith("sin validar: hay un evento anterior al inicio del escenario"))
+        self.assertTrue(row["time_excluded"].startswith("sin validar: hay un evento anterior al inicio del reto"))
         page = self.client.get("/sesiones/0109_9_00000", headers=BROWSER).get_data(as_text=True)
-        self.assertIn("sin validar: hay un evento anterior al inicio del escenario", page)
+        self.assertIn("sin validar: hay un evento anterior al inicio del reto", page)
 
     def test_a_pause_does_not_invalidate_the_time(self):
         data = json.loads(sample("0004_3_615DD.json").decode("utf-8-sig"))
@@ -715,6 +717,138 @@ class CurrentMetricsTest(ServerCase):
         self.assertAlmostEqual(run.seconds, 829.48, places=1)
         for path in ("/?dif=1", "/?dif=2", "/sesiones/0103_3_68793", "/sesiones/0007_42_3F9A1", "/sesiones"):
             self.assertEqual(self.status(path), 200, path)
+
+
+class FormatOneTest(ServerCase):
+    """El formato 1 (prompt del 17/11/2026). La muestra es sintética: sigue el contrato al pie de la
+    letra y se sustituirá por una sesión real del visor cuando exista."""
+
+    NAME = "0101_7_F1F1F.json"
+
+    def setUp(self):
+        super().setUp()
+        model.INCLUDE_LEGACY = False
+        self.put(self.NAME, sample(self.NAME))
+        self.login()
+
+    def data(self):
+        return json.loads(sample(self.NAME))
+
+    def save(self, data):
+        self.put(self.NAME, json.dumps(data).encode())
+
+    def analysis(self):
+        return {r["scenario"]: r for r in self.rows("analisis")}
+
+    def codes(self):
+        return {(i.scenario, i.code) for i in server.dataset.get("0101_7_F1F1F").issues}
+
+    def test_reads_cleanly(self):
+        run = server.dataset.get("0101_7_F1F1F")
+        self.assertEqual((run.format_version, run.app_version, run.end_reason, run.legacy), (1, "1.5.0", "completed", False))
+        # La pausa informa y el seq repetido de E4 se avisa; nada más
+        self.assertEqual(self.codes(), {(2, "pausa"), (4, "duplicado_tecnico")})
+        rows = self.analysis()
+        self.assertEqual({r["formatVersion"] for r in rows.values()}, {"1"})
+        self.assertEqual((rows["2"]["seconds"], rows["2"]["pausedSeconds"]), ("90", "10"))
+        for path in ("/?dif=1", "/sesiones", "/sesiones/0101_7_F1F1F", "/datos", "/exportar/todo.xlsx"):
+            self.assertEqual(self.status(path), 200, path)
+
+    def test_e1_fail_reasons(self):
+        e1 = self.analysis()["1"]
+        self.assertEqual((e1["N"], e1["K"], e1["F"], e1["controlMatches"]), ("3", "3", "2", "1"))
+        self.assertEqual((e1["fail_collision"], e1["fail_incompleteSequence"], e1["fail_invalidUse"], e1["fail_unknown"]),
+                         ("1", "1", "0", "0"))
+        data = self.data()
+        data["escenario1"]["attempts"][0]["failReason"] = ""
+        self.save(data)
+        self.assertEqual(self.analysis()["1"]["fail_unknown"], "1")
+        self.assertIn((1, "sin_motivo_fallo"), self.codes())
+
+    def test_e2_deselections_and_coverage(self):
+        e2 = self.analysis()["2"]
+        # 6 eventos, 1 deselección: 5 decisiones, 2 incorrectas; primera correcta solo en generadores
+        self.assertEqual((e2["N"], e2["F"], e2["PF"], e2["controlMatches"]), ("5", "2", "40", "1"))
+        self.assertEqual((e2["A"], e2["M"], e2["required"], e2["P1"]), ("1", "3", "3", "33.3"))
+
+    def test_e3_adjustment(self):
+        e3 = self.analysis()["3"]
+        # 5 Caja con 7 restantes (d = −2), 2 Caja con 2 (d = 0), 3 Barril con 3 (d = 0)
+        self.assertEqual((e3["N"], e3["K"], e3["unsolved"], e3["C"]), ("3", "3", "2", "2"))
+        self.assertEqual((e3["adjusted"], e3["adjustEvaluable"], e3["adjustPct"], e3["adjustMedian"], e3["optimal"]),
+                         ("2", "3", "66.7", "0", "0"))
+        self.assertEqual((e3["F"], e3["failedAttempts"]), ("", ""))
+        deviations = [r["deviation"] for r in self.rows("eventos") if r["scenario"] == "3"]
+        self.assertEqual(deviations, ["-2", "0", "0"])
+        # La resolución óptima: 7 Caja y 3 Barril, una ejecución por tipo
+        data = self.data()
+        attempts = data["escenario3"]["attempts"]
+        attempts[1].update(repetitions=7, remaining=7, moved=7, seq=11)
+        data["escenario3"]["attempts"] = attempts[1:]
+        self.save(data)
+        e3 = self.analysis()["3"]
+        self.assertEqual((e3["N"], e3["adjusted"], e3["adjustEvaluable"], e3["optimal"]), ("2", "2", "2", "1"))
+        rows = {(r["code"], r["indicator"]): r for r in self.rows("resumen") if r["scenario"] == "3"}
+        self.assertEqual((rows[("E3C", "Resoluciones óptimas")]["value"], rows[("E3C", "Resoluciones óptimas")]["denominator"]),
+                         ("1", "1"))
+
+    def test_e4_duplicate_seq_counts_once(self):
+        e4 = self.analysis()["4"]
+        # 7 entradas, una repite el seq 15: 6 colocaciones, 2 incorrectas, igual que wrongPlacements
+        self.assertEqual((e4["N"], e4["F"], e4["controlMatches"]), ("6", "2", "1"))
+        self.assertEqual((e4["A"], e4["M"], e4["required"]), ("2", "4", "4"))
+        events = [r for r in self.rows("eventos") if r["scenario"] == "4"]
+        self.assertEqual([(r["seq"], r["duplicate"], r["counted"]) for r in events][1:3], [("15", "0", "1"), ("15", "1", "0")])
+
+    def test_counted_in_seq_order(self):
+        # El JSON trae las colocaciones desordenadas: se cuentan por seq
+        data = self.data()
+        data["escenario4"]["placements"].reverse()
+        self.save(data)
+        self.assertEqual((self.analysis()["4"]["A"], self.analysis()["4"]["N"]), ("2", "6"))
+        # Si la hora retrocede al seguir el seq, se avisa
+        data["escenario4"]["placements"][0]["timestamp"] = "2026-11-20T15:06:21.000Z"
+        self.save(data)
+        self.assertIn((4, "orden_distinto"), self.codes())
+
+    def test_end_reason_decides_mc1(self):
+        data = self.data()
+        data["endReason"] = "appClosed"
+        data["escenario3"].update(completed=False, endReason="appClosed")
+        data["escenario2"].update(completed=False, endReason="abandoned")
+        data["escenario4"].update(completed=False, endReason="")
+        self.save(data)
+        rows = self.analysis()
+        self.assertEqual((rows["2"]["G"], rows["2"]["G_excluded"]), ("0", ""))
+        self.assertEqual((rows["3"]["G"], rows["3"]["G_excluded"]), ("", "interrupción técnica"))
+        self.assertEqual((rows["4"]["G"], rows["4"]["G_excluded"]), ("", "sin cierre confirmado"))
+        self.assertIn((4, "sin_motivo_cierre"), self.codes())
+        page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
+        self.assertIn("1 interrupción técnica", page)
+
+    def test_time_balance(self):
+        data = self.data()
+        data["escenario1"]["totalSeconds"] = 95.0          # el reto duró 80 s sin pausas
+        data["escenario4"]["placements"][0]["timestamp"] = "2026-11-20T15:06:15.000Z"   # antes del reto
+        self.save(data)
+        self.assertTrue({(1, "tiempo_incoherente"), (4, "evento_antes")} <= self.codes())
+        rows = self.analysis()
+        self.assertEqual(rows["1"]["seconds"], "")
+        self.assertIn("totalSeconds no cuadra", rows["1"]["time_excluded"])
+        self.assertIn("anterior al inicio del reto", rows["4"]["time_excluded"])
+        # Un evento entre el inicio de la sala y el del reto no es anterior al reto: no se avisa
+        data = self.data()
+        data["escenario4"]["placements"][0]["timestamp"] = "2026-11-20T15:06:25.000Z"
+        self.save(data)
+        self.assertNotIn((4, "evento_antes"), self.codes())
+
+    def test_app_versions_are_not_mixed_silently(self):
+        other = self.data()
+        other.update(appVersion="1.6.0", sessionId=8)
+        self.put("0101_8_F1F1F.json", json.dumps(other).encode())
+        page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
+        self.assertIn("mezcla 2 versiones de la aplicación (1.5.0, 1.6.0)", page)
+        self.assertEqual({r["appVersions"] for r in self.rows("resumen")}, {"1.5.0, 1.6.0"})
 
 
 if __name__ == "__main__":

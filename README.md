@@ -362,7 +362,7 @@ Sin tocar nada funciona con los valores de `docker-compose.yml`. Para cambiarlos
 | `DASHBOARD_PASSWORD` | la clave de subida | Contraseña del panel |
 | `DASHBOARD_PUBLIC` | vacío | `1` deja ver y descargar sin contraseña. Editar sigue pidiéndola |
 | `DASHBOARD_TZ` | `America/Guayaquil` | Zona horaria en la que se muestran las horas |
-| `ANALYZE_OLD_FORMAT` | vacío | `1` mete en el análisis las sesiones con el JSON anterior al 06/10/2026 |
+| `ANALYZE_OLD_FORMAT` | vacío | `1` mete en el análisis las sesiones anteriores al formato 1 (sin `formatVersion`) |
 | `TRUSTED_PROXY` | `*` | De quién se aceptan las cabeceras `X-Forwarded-*`. `no` cuando el 26332 se publica directo a internet, sin proxy delante |
 | `CODEA2_BIND` | vacío | `127.0.0.1` deja el 26332 solo para la propia máquina (cuando delante va Caddy) |
 | `CODEA2_DOMINIO` | — | Solo con `docker-compose.https.yml`: el dominio para el que Caddy saca el certificado |
@@ -395,31 +395,42 @@ Las reglas están en `codea2/metrics.py`, una función por métrica:
 |---|---|---|
 | MC1 | Logro final y % de finalización | `started`, `completed`, `timedOut` |
 | MC2 | Tiempo registrado | `totalSeconds` |
-| E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · fallos (F, PF) · errores por tipo | `attempts[].solved`, `failedAttempts`, contadores `error…` |
-| E2A · E2B · E2C | Decisiones (N) · elecciones incorrectas (F, PF) · primer acierto por módulo (A de M) | `selections[]`, `wrongSelections` |
-| E3A · E3B · E3C | Ejecuciones y primera resolución (N, K) · cambios del plan (C) · errores de la aplicación | `attempts[]`, `failedAttempts`, contadores `error…` |
-| E4A · E4B · E4C | Colocaciones (N) · colocaciones incorrectas (F, PF) · primer acierto por receptáculo (A de M) | `placements[]`, `wrongPlacements` |
+| E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · fallos (F, PF) · fallos por motivo y contadores de error | `attempts[].solved`, `failReason`, `failedAttempts`, contadores `error…` |
+| E2A · E2B · E2C | Decisiones (N) · elecciones incorrectas (F, PF) · primer acierto por módulo (A de M) | `selections[]`, `wrongSelections`, `modulesRequired` |
+| E3A · E3B · E3C | Ejecuciones y primera resolución (N, K) · cambios del plan (C) · ajuste de repeticiones (d = `repetitions − remaining`) | `attempts[]`, `itemsRequired` |
+| E4A · E4B · E4C | Colocaciones (N) · colocaciones incorrectas (F, PF) · primer acierto por receptáculo (A de M) | `placements[]`, `wrongPlacements`, `socketsRequired` |
 
 - La unidad es una sesión en un escenario; las dificultades no se mezclan.
 - Lo que no se puede calcular queda **sin dato**, nunca en cero (K de quien no resuelve, un
   porcentaje sin denominador, C sin pares evaluables).
-- Los eventos se ordenan por `timestamp`, con el orden del JSON como desempate. Si alguno no trae
-  hora válida, se respeta el orden del JSON.
+- Los eventos se cuentan en orden de `seq`. Un `seq` repetido es el mismo evento escrito dos veces
+  (`duplicado_tecnico`) y cuenta una vez; si la hora retrocede al seguir el `seq`, salta
+  `orden_distinto`. Sin `seq` (JSON anteriores) se ordenan por `timestamp`, con el orden del JSON
+  como desempate.
 - Los porcentajes se redondean a un decimal. Para un grupo se dan de dos maneras: el promedio de
   los porcentajes de cada sesión y el global (ΣF/ΣN), que pesa más a quien genera más eventos.
-- **MC1** deja fuera del denominador los escenarios no iniciados y los que quedan sin cierre
-  confirmado. Una sala que agota sus 5 minutos (`timedOut`) o una sesión cerrada con el escenario
-  a medias es un resultado final: cuenta como no completado.
+- **MC1** sale de `endReason`: `completed` es G = 1; `timedOut` y `abandoned`, G = 0; `appClosed`
+  (interrupción técnica) y un escenario sin `endReason` (sin cierre confirmado) quedan fuera del
+  denominador, igual que los no iniciados. En los JSON anteriores al formato 1, una sesión cerrada
+  con el escenario a medias cuenta como no completado.
 - **MC2** solo usa el tiempo de escenarios completados cuyo cronómetro no tiene avisos
-  (`evento_antes`, `evento_despues`, `tiempo_distinto`, `duracion_mayor`). El registrado se
-  conserva siempre en `recordedSeconds`. Una pausa del visor (`pausa`) no lo invalida.
+  (`evento_antes`, `evento_despues`, `tiempo_distinto`, `tiempo_incoherente`, `duracion_mayor`). El
+  registrado se conserva siempre en `recordedSeconds`. Una pausa (`pausa`, de `pausedSeconds`) no
+  lo invalida. En el formato 1 se comprueba que `totalSeconds ≈ endedUtc − challengeStartedUtc −
+  pausedSeconds` (margen de 1 s) y los eventos se comparan con el inicio del reto
+  (`challengeStartedUtc`), no con el de la sala.
 - F se contrasta con el contador de la aplicación (`failedAttempts`, `wrongSelections`,
   `wrongPlacements`): si no coinciden se conservan los dos y salta el aviso `contador`.
-- En el escenario 3 no hay tasa de fallos: `solved = 0` es una ejecución sin resolución
-  registrada, y `failedAttempts` se guarda aparte.
-- El documento nombra contadores del formato anterior. Con el actual, el comando inválido del
-  escenario 1 llega como `errorInvalidUse` y la secuencia incompleta no viene; cada contador sale
-  con su nombre del JSON y vacío si no viene.
+- **E1C** cuenta las ejecuciones fallidas por `failReason` (colisión, uso inválido, secuencia
+  incompleta, otro) y muestra aparte los contadores `errorCollisionBot` y `errorInvalidUse`.
+- En el escenario 3 no hay tasa de fallos: `solved = 0` es una ejecución sin resolución registrada.
+  **E3C · Ajuste de repeticiones** (aprobado el 17/11/2026): d = `repetitions − remaining` en cada
+  ejecución con tipo de objeto; se informan las ejecuciones ajustadas (d = 0), la mediana de |d| y
+  si la resolución fue óptima (una ejecución por tipo de `itemsRequired`, todas con d = 0).
+- La cobertura de E2C y E4C se mide frente a `modulesRequired` y `socketsRequired`. Sin ellos (JSON
+  anteriores), E2 son los tres módulos y E4 se deduce de quien completó el nivel.
+- Si el recorte mezcla versiones de la aplicación (`appVersion`), Métricas lo avisa y la tabla
+  `resumen` las lista en `appVersions`.
 - **Los perfiles de los pilares (E1P–E4P, registros O1–O4) no están en el panel:** son observación
   del docente y se llevan por fuera. Se unen con estas métricas por `participant` y `file`.
 
@@ -473,9 +484,10 @@ Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave
 - Las banderas van como 0/1; lo que no aplica a una fila queda **vacío**, nunca a cero.
 - Los tiempos van en segundos, redondeados a milésimas.
 - `pin` es texto. Para Excel, descargar el **.xlsx**: al abrir un CSV, Excel convierte `0101` en `101`.
-- **Conviven dos formatos de JSON** (el del visor cambió el 06/10/2026). Lo que un formato no trae
-  queda vacío. Las sesiones del formato anterior no entran en el análisis salvo con
-  `ANALYZE_OLD_FORMAT=1`.
+- **La recolección válida empieza con el formato 1** (`formatVersion: 1` en la raíz; el contrato
+  está en el prompt del 17/11/2026 y la muestra sintética en `json-uploader/tests/fixtures/0101_7_F1F1F.json`).
+  Los JSON anteriores se ven en el panel, pero no entran en el análisis salvo con
+  `ANALYZE_OLD_FORMAT=1`. Lo que un formato no trae queda vacío.
 
 Para descargar desde un script, autenticación básica con la contraseña del panel:
 
@@ -503,12 +515,17 @@ por sesión. Son avisos, no errores: nada se corrige por suposición.
 | `pin_repetido` | Mismo PIN, contador y visor que otro archivo, pero otra hora de inicio |
 | `pin_desconocido` | El código no está en la lista de estudiantes: ¿PIN mal tecleado en el visor? Se corrige en la página de la sesión. Solo salta cuando ya hay lista |
 | `sin_cierre` | La run no se cerró (`endedUtc` vacío) |
-| `evento_antes` | Un evento anterior al inicio de su escenario: el reto se abrió tarde y `totalSeconds` se queda corto |
-| `pausa` | El reloj del escenario supera a `totalSeconds` en más de 2 s: el visor estuvo en pausa. Solo informa: el tiempo sigue valiendo para MC2 |
+| `formato` | `formatVersion` distinto de 1: puede haber campos que este servidor no lea |
+| `sin_motivo_cierre` | Formato 1: la sesión o un escenario sin `endReason` válido |
+| `evento_antes` | Un evento anterior al inicio del reto (`challengeStartedUtc` o, sin él, el de la sala): `totalSeconds` se queda corto |
+| `pausa` | El reto estuvo en pausa (`pausedSeconds` o, sin él, el reloj supera a `totalSeconds` en más de 2 s). Solo informa: el tiempo sigue valiendo para MC2 |
+| `tiempo_incoherente` | Formato 1: `totalSeconds` no cuadra con `endedUtc − challengeStartedUtc − pausedSeconds`. El tiempo queda fuera de MC2 |
 | `tiempo_distinto` | `totalSeconds` supera al reloj en más de 2 s: el cronómetro contó tiempo que no pasó. El tiempo queda fuera de MC2 |
 | `duracion_mayor` | Un evento con `durationSeconds` mayor que el `totalSeconds` de su escenario. El tiempo queda fuera de MC2 hasta comprobar qué mide cada cronómetro |
 | `evento_despues` | Un evento posterior al fin de su escenario. El tiempo queda fuera de MC2 |
-| `duplicado_tecnico` | Dos eventos idénticos con menos de 0,5 s: siguen contando hasta verificarlo con la aplicación |
+| `duplicado_tecnico` | Formato 1: un `seq` repetido, que cuenta una vez. Sin `seq`: dos eventos idénticos con menos de 0,5 s, que siguen contando |
+| `orden_distinto` | Formato 1: la hora retrocede al seguir el orden de `seq` |
+| `sin_motivo_fallo` | Formato 1: una ejecución del escenario 1 con `solved = 0` sin `failReason` |
 | `visor_parado` | El reloj de la sesión supera en más de un minuto a su `totalSeconds` |
 | `sin_tipo` | Ejecución del escenario 3 sin `itemType`: sus pares quedan fuera de E3B |
 | `agotado_y_completado` | Un escenario figura a la vez como completado y con el tiempo agotado |

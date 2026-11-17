@@ -232,6 +232,7 @@ def metricas():
         "metricas.html", **scope,
         summaries=[metrics.summary(runs, number) for number in SCENARIOS],
         legacy_count=sum(1 for r in scope["matching"] if r.legacy and not r.excluded and r.left_out),
+        versions=sorted({r.app_version or "sin versión" for r in runs if r.difficulty == filters.difficulty}),
     )
 
 
@@ -595,6 +596,7 @@ def _template_globals():
         "COUNTER_DOCS": tables.COUNTER_DOCS,
         "DEFINITIONS": metrics.DEFINITIONS,
         "metric_cards": metrics.cards,
+        "FAIL_REASONS": metrics.FAIL_REASONS,
         "zone_name": getattr(ZONE, "key", None) or str(ZONE),
         # El recorte viaja en la URL: las páginas sin recorte propio lo conservan en los enlaces
         "filters": Filters.from_args(request.args),
