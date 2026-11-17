@@ -1,7 +1,7 @@
 """Quién jugó cada sesión y quién la supervisó, a partir del PIN y de las listas de Personas.
 
 La ficha de observación ya no vive en el panel: se lleva por fuera. Aquí solo queda lo que
-hace falta para unir cada JSON con una persona y la calificación que se anota por sesión.
+hace falta para unir cada JSON con una persona y el comentario que se anota por sesión.
 
 - El participante es el PIN de 4 cifras. Si el visor recibió uno mal tecleado, se corrige en el
   panel (pinFix) sin tocar el JSON.
@@ -9,10 +9,7 @@ hace falta para unir cada JSON con una persona y la calificación que se anota p
   la lista toma como supervisor sus dos primeras cifras (los bloques 07 → 0701, 0702…).
 """
 
-import re
-
-_GRADE = re.compile(r"^\d{1,3}(?:[.,]\d{1,2})?$")
-GRADE_MAX = 100
+NOTE_MAX = 2000
 
 
 def valid_code(value):
@@ -53,22 +50,6 @@ def resolve(entry, pin, supervisors, students):
     }
 
 
-def parse_grade(text):
-    """La calificación escrita en el panel: (valor normalizado, error).
-
-    Vacía borra la calificación. Admite coma o punto decimal, hasta dos decimales, de 0 a 100.
-    """
-    text = str(text or "").strip()
-    if not text:
-        return "", None
-    if not _GRADE.match(text) or float(text.replace(",", ".")) > GRADE_MAX:
-        return None, f"La calificación tiene que ser un número de 0 a {GRADE_MAX}: «{text}» no se guardó."
-    return text.replace(",", "."), None
-
-
-def grade_value(text):
-    """La calificación guardada como número, o None."""
-    try:
-        return float(text) if text else None
-    except ValueError:
-        return None
+def clean_note(text):
+    """El comentario escrito en el panel, sin espacios sobrantes y con un largo máximo."""
+    return str(text or "").strip()[:NOTE_MAX]

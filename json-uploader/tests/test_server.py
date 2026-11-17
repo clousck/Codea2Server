@@ -230,25 +230,29 @@ class PanelTest(ServerCase):
     def test_excluded_session_leaves_the_analysis(self):
         self.login()
         token = self.csrf()
-        response = self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "1", "grade": "8,5"})
+        response = self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "1", "note": "prueba interna"})
         self.assertEqual(response.status_code, 302)
 
         self.assertEqual([r["file"] for r in self.rows("sesiones")], ["0101_5.json"])
         self.assertEqual({r["file"] for r in self.rows("analisis")}, {"0101_5.json"})
-        with_excluded = {r["file"]: (r["excluded"], r["grade"]) for r in self.rows("sesiones", "?excluidas=1")}
-        self.assertEqual(with_excluded, {"0101_5.json": ("0", ""), "0102_6.json": ("1", "8.5")})
+        with_excluded = {r["file"]: (r["excluded"], r["note"]) for r in self.rows("sesiones", "?excluidas=1")}
+        self.assertEqual(with_excluded, {"0101_5.json": ("0", ""), "0102_6.json": ("1", "prueba interna")})
 
-        # La calificación sigue ahí al volver a incluirla
+        # El comentario sigue ahí al volver a incluirla
         self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "0"})
-        self.assertEqual([(r["excluded"], r["grade"]) for r in self.rows("sesiones")], [("0", ""), ("0", "8.5")])
+        self.assertEqual([(r["excluded"], r["note"]) for r in self.rows("sesiones")], [("0", ""), ("0", "prueba interna")])
 
-    def test_grade(self):
+    def test_note(self):
         self.login()
         token = self.csrf()
-        for text, stored in (("100", "100"), ("7,25", "7.25"), ("abc", "7.25"), ("101", "7.25"), ("", "")):
-            self.client.post("/sesiones/0101_5/estado", data={"csrf": token, "grade": text})
-            self.assertEqual(server.dataset.get("0101_5").grade, stored, text)
-        self.assertNotIn("note", self.rows("sesiones")[0])
+        self.client.post("/sesiones/0101_5/estado", data={"csrf": token, "note": "  se quitó el visor  "})
+        self.assertEqual(server.dataset.get("0101_5").note, "se quitó el visor")
+        # Tocar la exclusión no borra el comentario; vaciarlo, sí
+        self.client.post("/sesiones/0101_5/estado", data={"csrf": token, "excluded": "0"})
+        self.assertEqual(server.dataset.get("0101_5").note, "se quitó el visor")
+        self.client.post("/sesiones/0101_5/estado", data={"csrf": token, "note": ""})
+        self.assertEqual(server.dataset.get("0101_5").note, "")
+        self.assertNotIn("grade", self.rows("sesiones")[0])
 
     def test_changes_need_the_form_token(self):
         self.login()
@@ -276,7 +280,7 @@ class TablesTest(ServerCase):
         first, second = self.rows("sesiones")
         self.assertEqual((first["file"], first["pin"], first["sessionId"], first["difficulty"]), ("0101_5.json", "0101", "5", "1"))
         self.assertEqual((first["startedLocal"], first["date"]), ("2026-09-30 10:15:47", "2026-09-30"))
-        self.assertEqual((first["participant"], first["scenariosCompleted"], first["grade"]), ("0101", "4", ""))
+        self.assertEqual((first["participant"], first["scenariosCompleted"], first["note"]), ("0101", "4", ""))
 
     def test_one_row_per_session_and_scenario_and_per_event(self):
         self.assertEqual(len(self.rows("analisis")), 8)
@@ -593,12 +597,12 @@ class CurrentMetricsTest(ServerCase):
 
     def test_participant_and_supervisor_come_from_the_list(self):
         self.roster()                                         # Ana Pérez recibe el 0101, el PIN de la sesión
-        self.post_state("0101_5_00000", grade="9")
+        self.post_state("0101_5_00000", note="tranquilo")
         row = self.rows("sesiones")[0]
-        self.assertEqual((row["participant"], row["pinCorrected"], row["supervisor"], row["supervisorName"], row["grade"]),
-                         ("0101", "0", "01", "Mateo", "9"))
+        self.assertEqual((row["participant"], row["pinCorrected"], row["supervisor"], row["supervisorName"], row["note"]),
+                         ("0101", "0", "01", "Mateo", "tranquilo"))
         e2 = self.analysis()[("0101_5_00000.json", "2")]
-        self.assertEqual((e2["participant"], e2["supervisorName"], e2["grade"]), ("0101", "Mateo", "9"))
+        self.assertEqual((e2["participant"], e2["supervisorName"], e2["note"]), ("0101", "Mateo", "tranquilo"))
         # El nombre del niño no sale en las descargas
         for table in ("sesiones", "analisis", "eventos"):
             self.assertNotIn("Ana Pérez", self.client.get(f"/exportar/{table}.csv").get_data(as_text=True))
@@ -677,8 +681,8 @@ class CurrentMetricsTest(ServerCase):
         self.client.post("/personas/supervisores/08/quitar", data={"csrf": token})
         self.assertIn("08", server.store.supervisors())
         # Las listas conviven con el estado de las sesiones en el mismo archivo y una escritura no borra la otra
-        self.post_state("0101_5_00000", grade="7")
-        self.assertEqual(server.store.state()["0101_5_00000.json"]["grade"], "7")
+        self.post_state("0101_5_00000", note="ok")
+        self.assertEqual(server.store.state()["0101_5_00000.json"]["note"], "ok")
         self.assertEqual(len(server.store.students()), 4)
         self.assertEqual(self.status("/personas"), 200)
         self.client.post("/logout", data={"csrf": token})

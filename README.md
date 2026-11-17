@@ -285,7 +285,7 @@ Por último, el panel: abrir `URL` en el navegador y entrar con `DASHBOARD_PASSW
 ### 6. Traer los datos de la Raspberry Pi
 
 El repositorio trae solo unos JSON de prueba. Para que el servidor nuevo tenga todas las
-sesiones **y las listas de personas, calificaciones y exclusiones**:
+sesiones **y las listas de personas, comentarios y exclusiones**:
 
 1. En el panel de la Pi: *Archivos → Descargar todos* (`/exportar/originales.zip`). El ZIP
    lleva los JSON y `.codea2-panel.json`.
@@ -296,7 +296,7 @@ sesiones **y las listas de personas, calificaciones y exclusiones**:
 
 Si las dos instalaciones reciben subidas a la vez durante un tiempo, se puede repetir: los JSON
 con el mismo nombre son la misma sesión. Pero el estado del panel (`.codea2-panel.json`) es un solo
-archivo: **editar listas y calificaciones en un único servidor** o se pisarán al copiar.
+archivo: **editar listas y comentarios en un único servidor** o se pisarán al copiar.
 
 ### 7. El APK
 
@@ -376,8 +376,8 @@ sirve para subir y no para leer.
 | Página | Qué hay |
 |---|---|
 | **Métricas** | La página principal. Por escenario: MC1 logro final, MC2 tiempo registrado y sus tres métricas (E1A–E4C), siempre con numerador, denominador, cobertura y exclusiones, el desglose por módulo o receptáculo y la tabla sesión por sesión. Una sola dificultad cada vez |
-| **Sesiones** | Una fila por partida, ordenable y con buscador, con participante, supervisor y calificación. Desde aquí se excluye una sesión del análisis |
-| **Detalle de una sesión** | Participante, supervisor y calificación; avisos de integridad; por escenario, sus métricas, los contadores de la aplicación y los eventos en el orden en que se cuentan; JSON original |
+| **Sesiones** | Una fila por partida, ordenable y con buscador, con participante, supervisor y comentario. Desde aquí se excluye una sesión del análisis |
+| **Detalle de una sesión** | Participante, supervisor y comentario; avisos de integridad; por escenario, sus métricas, los contadores de la aplicación y los eventos en el orden en que se cuentan; JSON original |
 | **Datos** | Las tablas, con vista previa, diccionario de columnas y descarga |
 | **Archivos** | Lo que hay en `uploads/` y su estado. Subida a mano de los JSON sacados del visor por cable |
 | **Personas** | Supervisores y la lista de estudiantes: el PIN es el código del estudiante. Alta de varios a la vez, lista para imprimir y PIN de sesiones que no están en la lista. Solo con la sesión iniciada, también con el panel público |
@@ -423,7 +423,7 @@ Las reglas están en `codea2/metrics.py`, una función por métrica:
 - **Los perfiles de los pilares (E1P–E4P, registros O1–O4) no están en el panel:** son observación
   del docente y se llevan por fuera. Se unen con estas métricas por `participant` y `file`.
 
-### Estudiantes, supervisores y calificación
+### Estudiantes, supervisores y comentario
 
 El **PIN de 4 cifras que se teclea en el visor es el código del estudiante**, el mismo en todas
 sus sesiones. La identidad no está en las cifras sino en la **lista de estudiantes** de la página
@@ -443,12 +443,12 @@ sus sesiones. La identidad no está en las cifras sino en la **lista de estudian
 - **Corregir el PIN:** si en el visor se tecleó mal, se escribe el correcto en la página de la
   sesión. El JSON no se toca: `pin` sigue siendo el del visor, `participant` es el corregido y
   `pinCorrected` vale 1. El filtro por PIN encuentra la sesión por los dos.
-- **Calificación:** un número de 0 a 100 por sesión, anotado en su página. Sale en las tablas
-  `sesiones` y `analisis` (columna `grade`).
+- **Comentario:** texto libre por sesión, anotado en su página. Sale en las tablas `sesiones` y
+  `analisis` (columna `note`).
 - **Lista para imprimir** (una hoja por supervisor) y descarga en CSV, sacadas de la misma lista.
 - **Los nombres de los estudiantes son datos de menores:** solo se ven en el panel con la sesión
   iniciada (también con el panel público). Las tablas de datos llevan el código.
-- Las listas, las calificaciones y las exclusiones se guardan en `uploads/.codea2-panel.json`:
+- Las listas, los comentarios y las exclusiones se guardan en `uploads/.codea2-panel.json`:
   entran en la copia de seguridad (*Archivos → Descargar todos*) y en una migración.
 
 **Excluir no borra.** Una sesión excluida (una prueba interna, un duplicado) sigue en
@@ -460,9 +460,9 @@ Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave
 
 | Tabla | Una fila por… |
 |---|---|
-| `analisis` | sesión y escenario, con participante, supervisor, calificación, todas las métricas (G, tiempo validado, N, K, F, PF, A, M, P1, C), los contadores de la aplicación y por qué se excluye lo excluido. **La tabla para el estudio** (sección 9.1) |
+| `analisis` | sesión y escenario, con participante, supervisor, comentario, todas las métricas (G, tiempo validado, N, K, F, PF, A, M, P1, C), los contadores de la aplicación y por qué se excluye lo excluido. **La tabla para el estudio** (sección 9.1) |
 | `resumen` | dificultad, escenario e indicador: finalización, medianas y rangos, porcentajes de grupo de las dos maneras y consistencia de contadores (sección 9.2) |
-| `sesiones` | sesión: participante, supervisor, calificación, fechas y exclusión |
+| `sesiones` | sesión: participante, supervisor, comentario, fechas y exclusión |
 | `eventos` | ejecución, selección o colocación, en el orden en que se cuenta, con su resultado y si entra en N |
 | `unidades` | sesión y módulo (escenario 2) o receptáculo (escenario 4): N, F, PF y primer acierto |
 | `avisos` | aviso de integridad (sección 8) |
@@ -537,7 +537,7 @@ protecciones, para no perder datos nunca:
   resube solo, con el mismo nombre, una sesión que subió a medias y luego siguió: lo que queda
   visible es siempre lo último.
 
-Dentro de `uploads/` el panel solo escribe eso y `.codea2-panel.json` (exclusiones, calificaciones,
+Dentro de `uploads/` el panel solo escribe eso y `.codea2-panel.json` (exclusiones, comentarios,
 PIN corregidos y listas de personas).
 
 > **No quitar del repositorio los JSON de `uploads/` que ya están versionados.** Un
@@ -589,7 +589,7 @@ json-uploader/
   codea2/model.py         una sesión normalizada y los filtros
   codea2/checks.py        avisos de integridad
   codea2/metrics.py       las métricas del documento: una función por métrica y el resumen de grupo
-  codea2/people.py        participante y supervisor a partir del PIN y las listas; la calificación
+  codea2/people.py        participante y supervisor a partir del PIN y las listas; el comentario
   codea2/tables.py        las tablas de descarga
   codea2/exports.py       CSV, JSON, Excel y ZIP
   templates/, static/     el panel (sin dependencias externas ni CDN)

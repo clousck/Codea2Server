@@ -3,6 +3,18 @@
 {% set active = 'metricas' %}
 {% block title %}Métricas{% endblock %}
 
+{% macro metric_card(card) %}
+<div class="card metric" title="{{ card.hint }} Campos: {{ card.fields }}.">
+  <h3><span class="code">{{ card.code }}</span>{{ card.name }}</h3>
+  {% if card.value %}<div class="value">{{ card.value }}</div>{% endif %}
+  <div class="note">{{ card.note }}</div>
+  {% if card.ratio is not none %}{{ ui.meter(card.ratio, card.name ~ ': ' ~ card.value) }}{% endif %}
+  <dl class="facts">
+    {% for label, text in card.lines %}<dt>{{ label }}</dt><dd>{{ text }}</dd>{% endfor %}
+  </dl>
+</div>
+{% endmacro %}
+
 {% block content %}
 <div class="page-head">
   <div>
@@ -37,18 +49,12 @@
   <p class="sub">{{ summary.started }} de {{ summary.sessions }} sesiones lo iniciaron</p>
 </div>
 
-<div class="grid five">
-  {% for card in metric_cards(summary) %}
-  <div class="card metric" title="{{ card.hint }} Campos: {{ card.fields }}.">
-    <h3><span class="code">{{ card.code }}</span>{{ card.name }}</h3>
-    {% if card.value %}<div class="value">{{ card.value }}</div>{% endif %}
-    <div class="note">{{ card.note }}</div>
-    {% if card.ratio is not none %}{{ ui.meter(card.ratio, card.name ~ ': ' ~ card.value) }}{% endif %}
-    <dl class="facts">
-      {% for label, text in card.lines %}<dt>{{ label }}</dt><dd>{{ text }}</dd>{% endfor %}
-    </dl>
-  </div>
-  {% endfor %}
+{% set cards = metric_cards(summary) %}
+<div class="grid pair">
+  {% for card in cards[:2] %}{{ metric_card(card) }}{% endfor %}
+</div>
+<div class="grid trio" style="margin-top: 16px">
+  {% for card in cards[2:] %}{{ metric_card(card) }}{% endfor %}
 </div>
 
 <div class="card" style="margin-top: 16px">
@@ -98,7 +104,7 @@
         <tbody>
           {% for row in summary.rows %}
           <tr>
-            <td><a href="{{ url_for('sesion', run_id=row.run.id, **filters.query()) }}#e{{ meta.number }}">{{ row.run.person.participant or row.run.pin or '(sin PIN)' }}</a>{% if row.run.grade %} <span class="sub">· {{ row.run.grade|replace('.', ',') }}</span>{% endif %}</td>
+            <td><a href="{{ url_for('sesion', run_id=row.run.id, **filters.query()) }}#e{{ meta.number }}">{{ row.run.person.participant or row.run.pin or '(sin PIN)' }}</a></td>
             <td class="n">{{ row.G if row.G is not none else '—' }}</td>
             <td class="n" data-v="{{ row.recorded if row.recorded is not none else '' }}">
               {%- if row.seconds is not none %}{{ row.seconds|num }}

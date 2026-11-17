@@ -32,7 +32,7 @@ class Dataset:
             built[file.name] = cached
             entry = state.get(file.name) or {}
             runs.append(replace(cached[1], excluded=bool(entry.get("excluded")),
-                                grade=str(entry.get("grade") or ""),
+                                note=str(entry.get("note") or ""),
                                 person=people.resolve(entry, cached[1].pin, supervisors, students)))
         self._built = built
 

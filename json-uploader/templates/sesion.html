@@ -29,7 +29,6 @@
       {% if run.person.pinCorrected %}<span class="tag" title="El visor mandó el PIN {{ run.person.visorPin }}">PIN corregido: {{ run.person.participant }}</span>{% endif %}
       {% if can_edit and run.person.participantName %}<span class="tag" title="Estudiante {{ run.person.participant }}">{{ run.person.participantName }}</span>{% endif %}
       {% if run.person.supervisorName %}<span class="tag" title="Supervisor {{ run.person.supervisor }}">{{ run.person.supervisorName }}</span>{% endif %}
-      {% if run.grade %}<span class="tag">Calificación {{ run.grade|replace('.', ',') }}</span>{% endif %}
       {{ run.started_at|dt('%d/%m/%Y, %H:%M:%S') }} · {{ run.seconds|clock }} min ·
       {{ run.scenarios_completed }} de {{ SCENARIOS|length }} escenarios completados
     </p>
@@ -44,7 +43,7 @@
 <div class="stack">
   {% if can_edit %}
   <section class="card" id="identidad">
-    <h3>Participante, supervisor y calificación</h3>
+    <h3>Participante, supervisor y comentario</h3>
     <p class="sub">El participante y el supervisor salen del PIN y de la lista de <a href="{{ url_for('personas') }}">Personas</a>. La observación de los pilares se lleva fuera del panel.</p>
     <form method="post" action="{{ url_for('sesion_estado', run_id=run.id) }}" class="card-body ficha">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -61,15 +60,19 @@
           <input type="text" value="{{ run.person.supervisorName }}" readonly placeholder="{{ 'Supervisor ' ~ run.person.supervisor ~ ' sin nombre' if run.person.supervisor else 'Sin supervisor' }}" title="El supervisor {{ run.person.supervisor }}, de la lista de estudiantes">
           {% if run.person.supervisor and not run.person.supervisorListed %}<span class="sub"><a href="{{ url_for('personas', codigo=run.person.supervisor) }}">Añadir el supervisor {{ run.person.supervisor }}</a></span>{% endif %}
         </label>
-        <label>Calificación
-          <input type="text" name="grade" value="{{ run.grade|replace('.', ',') }}" inputmode="decimal" maxlength="6" style="width: 90px" placeholder="0 a 100" aria-label="Calificación de la sesión">
-          <span class="sub">Número de 0 a 100; vacía, sin calificación</span>
-        </label>
       </div>
+      <label class="sub" style="display: grid; gap: 4px">Comentario
+        <textarea name="note" maxlength="2000" placeholder="Por ejemplo: prueba interna, se quitó el visor en el escenario 2…">{{ run.note }}</textarea>
+      </label>
       <input type="hidden" name="excluded" value="0">
       <label class="switch"><input type="checkbox" name="excluded" value="1"{% if run.excluded %} checked{% endif %}> Excluir esta sesión del análisis (sigue guardada)</label>
       <div><button class="btn primary" type="submit">Guardar</button></div>
     </form>
+  </section>
+  {% elif run.note %}
+  <section class="card">
+    <h3>Comentario</h3>
+    <p style="margin-top: 8px">{{ run.note }}</p>
   </section>
   {% endif %}
 

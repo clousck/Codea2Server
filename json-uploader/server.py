@@ -277,12 +277,8 @@ def sesion_estado(run_id):
             flash(f"El PIN corregido tiene que ser de 4 cifras: «{pin_fix}» no se guardó.", "error")
         else:
             fields["pinFix"] = pin_fix
-    if "grade" in request.form:
-        grade, error = people.parse_grade(request.form["grade"])
-        if error:
-            flash(error, "error")
-        else:
-            fields["grade"] = grade
+    if "note" in request.form:
+        fields["note"] = people.clean_note(request.form["note"])
     store.set_state(run.file.name, **fields)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"status": "ok"}

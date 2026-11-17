@@ -316,7 +316,11 @@ footer { max-width: 1240px; margin: 0 auto; padding: 0 24px 32px; font-size: 12.
 .metric .meter { margin-top: 10px; }
 .metric .facts { margin-top: 12px; font-size: 13px; grid-template-columns: auto 1fr; }
 .metric .facts dd { text-align: left; }
-.grid.five { grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
+/* Métricas: MC1 y MC2 en una fila de dos; las tres del escenario en otra de tres */
+.grid.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.grid.trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .grid.trio { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 720px) { .grid.pair, .grid.trio { grid-template-columns: minmax(0, 1fr); } }
 .pairs.measures { padding: 8px 12px; border-radius: 6px; background: var(--wash); }
 .ficha { display: grid; gap: 16px; }
 .ficha-row { display: flex; flex-wrap: wrap; gap: 12px 16px; }

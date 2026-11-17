@@ -113,7 +113,7 @@
               </form>
             </td>
             <td data-v="{{ sessions|length }}">
-              {% for run in sessions %}<a href="{{ url_for('sesion', run_id=run.id) }}">{{ run.started_at|dt('%d/%m') }}{% if run.grade %} ({{ run.grade|replace('.', ',') }}){% endif %}</a>{{ ' · ' if not loop.last }}{% else %}<span class="sub">—</span>{% endfor %}
+              {% for run in sessions %}<a href="{{ url_for('sesion', run_id=run.id) }}"{% if run.note %} title="{{ run.note }}"{% endif %}>{{ run.started_at|dt('%d/%m') }}</a>{{ ' · ' if not loop.last }}{% else %}<span class="sub">—</span>{% endfor %}
             </td>
             <td class="n">
               <form method="post" action="{{ url_for('personas_estudiante', code=code) }}">

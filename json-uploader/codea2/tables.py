@@ -46,7 +46,7 @@ PERSON = (
     Column("supervisor", "text", "Código del supervisor, de la lista de estudiantes o, si el código no está, de sus "
                                  "dos primeras cifras"),
     Column("supervisorName", "text", "Nombre del supervisor, de la lista de Personas"),
-    Column("grade", "float", "Calificación anotada en el panel. Vacía si no se anotó"),
+    Column("note", "text", "Comentario anotado en el panel. Vacío si no se anotó"),
 )
 
 COUNTER_DOCS = {
@@ -87,7 +87,7 @@ def _keys(run):
 def _person(run):
     return {"participant": run.person.get("participant", ""), "pinCorrected": run.person.get("pinCorrected"),
             "supervisor": run.person.get("supervisor", ""), "supervisorName": run.person.get("supervisorName", ""),
-            "grade": people.grade_value(run.grade)}
+            "note": run.note}
 
 
 def _local(moment):
@@ -129,7 +129,7 @@ def sessions_table(runs):
             "issues": len(run.issues),
             "excluded": run.excluded,
         })
-    return Table("sesiones", "Sesiones", "Una fila por sesión: quién la jugó, quién la supervisó y su calificación.",
+    return Table("sesiones", "Sesiones", "Una fila por sesión: quién la jugó, quién la supervisó y su comentario.",
                  columns, tuple(rows))
 
 

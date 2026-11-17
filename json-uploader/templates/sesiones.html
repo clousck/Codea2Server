@@ -43,8 +43,8 @@
           <th class="n" title="{{ meta.name }}: tiempo del escenario"><button class="sort" type="button">{{ meta.short }}</button></th>
           {% endfor %}
           <th class="n"><button class="sort" type="button">Avisos</button></th>
-          <th class="n"><button class="sort" type="button">Calificación</button></th>
           <th>Participante</th>
+          <th>Comentario</th>
         </tr>
       </thead>
       <tbody>
@@ -72,8 +72,8 @@
           <td class="n" data-v="{{ run.issues|length }}">
             {% if run.issues %}<span class="status warn" title="{% for issue in run.issues %}{{ issue.message }}{{ ' ' if not loop.last }}{% endfor %}">{{ run.issues|length }}</span>{% else %}<span class="sub">0</span>{% endif %}
           </td>
-          <td class="n" data-v="{{ run.grade }}">{{ run.grade|replace('.', ',') or '—' }}</td>
           <td class="sub"><span class="tag" data-excluded-tag{% if not run.excluded %} hidden{% endif %}>Excluida</span>{% if run.legacy %} <span class="tag" title="JSON anterior al 06/10/2026: no entra en el análisis">Formato anterior</span>{% endif %}{% if can_edit and run.person.participantName %} <span class="tag" title="Estudiante {{ run.person.participant }}">{{ run.person.participantName }}</span>{% endif %}{% if run.person.pinCorrected %} <span class="tag" title="El visor mandó {{ run.person.visorPin }}">PIN corregido: {{ run.person.participant }}</span>{% endif %}{% if run.person.supervisorName %} <span title="Supervisor {{ run.person.supervisor }}">· {{ run.person.supervisorName }}</span>{% endif %}</td>
+          <td class="sub">{{ run.note|truncate(120) }}</td>
         </tr>
         {% endfor %}
       </tbody>

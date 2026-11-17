@@ -184,7 +184,7 @@ class Run:
     ended_at: datetime | None
     scenarios: dict
     excluded: bool = False
-    grade: str = ""  # calificación anotada en el panel
+    note: str = ""  # comentario anotado en el panel
     issues: tuple = field(default_factory=tuple)
     person: dict = field(default_factory=dict)  # participante y supervisor (people.resolve)
 
