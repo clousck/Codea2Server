@@ -32,13 +32,6 @@
 </form>
 {% endmacro %}
 
-{% macro explore_tabs(current) %}
-<div class="btn-row" style="margin-bottom: 16px">
-  <a class="btn{{ '' if current == 'resumen' else ' ghost' }}" href="{{ url_for('resumen', **filters.query()) }}">Resumen general</a>
-  <a class="btn{{ '' if current == 'escenarios' else ' ghost' }}" href="{{ url_for('escenarios', **filters.query()) }}">Dentro de cada escenario</a>
-</div>
-{% endmacro %}
-
 {% macro meter(ratio, label) %}
 <div class="meter" role="img" aria-label="{{ label }}"><span style="width: {{ ratio|css }}"></span></div>
 {% endmacro %}
@@ -49,70 +42,6 @@
 {% else %}
 <span class="sub">(vacía)</span>
 {% endif %}
-{% endmacro %}
-
-{% macro difficulty_legend(difficulties, round=false) %}
-{% if difficulties|length > 1 %}
-<div class="legend">
-  {% for d in difficulties %}
-  <span><i class="swatch d{{ d }}{{ ' round' if round }}"></i>{{ DIFFICULTIES.get(d, 'Dificultad desconocida') }}</span>
-  {% endfor %}
-</div>
-{% endif %}
-{% endmacro %}
-
-{# Columnas con eje. `columns` trae label, count y height; `link` es opcional. #}
-{% macro columns_chart(chart, unit, unit_plural) %}
-<div class="cols">
-  <div class="cols-y" aria-hidden="true">
-    {% for tick in chart.ticks %}<span style="bottom: {{ tick.y|css }}">{{ tick.value }}</span>{% endfor %}
-  </div>
-  <div class="cols-scroll"><div class="cols-plot">
-    {% for tick in chart.ticks[1:] %}<i class="gridline-h" style="bottom: {{ tick.y|css }}"></i>{% endfor %}
-    {% for column in chart.columns %}
-    <div class="col" tabindex="0"
-         data-tip-value="{{ column.count }} {{ unit if column.count == 1 else unit_plural }}"
-         data-tip="{{ caller(column) }}">
-      {% if column.count %}<i class="seg" style="height: {{ column.height|css }}"></i><span class="cap">{{ column.count }}</span>{% endif %}
-      <span class="tick">{{ column.label }}</span>
-    </div>
-    {% endfor %}
-  </div></div>
-</div>
-{% endmacro %}
-
-{# Tabla de calor. `corner` rotula la esquina; el bloque llamador da el texto del tooltip. #}
-{% macro heat_table(heat, corner, vertical=false, totals=true) %}
-<div class="heat-wrap">
-  <table class="heat">
-    <thead>
-      <tr>
-        <th class="corner">{{ corner }}</th>
-        {% for column in heat.columns %}
-        <th scope="col"{% if vertical %} class="vertical"{% endif %}><span>{{ column }}</span></th>
-        {% endfor %}
-        {% if totals %}<th scope="col" class="n">Total</th>{% endif %}
-      </tr>
-    </thead>
-    <tbody>
-      {% for row in heat.rows %}
-      <tr>
-        <th scope="row" title="{{ row.label }}">{{ row.label }}</th>
-        {% for cell in row.cells %}
-        <td class="h{{ cell.level }}{{ ' mark' if cell.marked }}"{% if cell.count %} tabindex="0" data-tip-value="{{ cell.count }}" data-tip="{{ caller(row.label, heat.columns[loop.index0], cell) }}"{% endif %}>{{ cell.count or '·' }}</td>
-        {% endfor %}
-        {% if totals %}<td class="sum">{{ row.total }}</td>{% endif %}
-      </tr>
-      {% endfor %}
-    </tbody>
-  </table>
-</div>
-{% endmacro %}
-
-{% macro heat_scale() %}
-<span class="scale">menos
-  {% for level in range(1, 7) %}<i style="background: var(--heat-{{ level }})"></i>{% endfor %}
-  más</span>
 {% endmacro %}
 
 {% macro state_form(run, back) %}

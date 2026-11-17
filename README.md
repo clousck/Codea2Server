@@ -3,8 +3,8 @@
 Servidor de datos de **CODEA 2**, el escape room educativo en VR de Yachay Tech. Hace dos cosas:
 
 1. **Recibe** el JSON de cada sesión que sube el visor (`POST /upload`).
-2. **Muestra** esas sesiones en un panel web centrado en las métricas del estudio (dos comunes
-   y tres por escenario), con la ficha de cada sesión y todo tabulado para descargar.
+2. **Muestra** esas sesiones en un panel web con las métricas del estudio (dos comunes y tres
+   por escenario), calculadas solas a partir de cada JSON y tabuladas para descargar.
 
 Todo corre en Docker; el equipo no necesita nada más instalado. Hay dos instalaciones:
 
@@ -285,7 +285,7 @@ Por último, el panel: abrir `URL` en el navegador y entrar con `DASHBOARD_PASSW
 ### 6. Traer los datos de la Raspberry Pi
 
 El repositorio trae solo unos JSON de prueba. Para que el servidor nuevo tenga todas las
-sesiones **y las fichas, notas y exclusiones**:
+sesiones **y las listas de personas, calificaciones y exclusiones**:
 
 1. En el panel de la Pi: *Archivos → Descargar todos* (`/exportar/originales.zip`). El ZIP
    lleva los JSON y `.codea2-panel.json`.
@@ -295,8 +295,8 @@ sesiones **y las fichas, notas y exclusiones**:
 3. `docker compose restart` (con los dos `-f` si es la opción B) y comprobar en *Sesiones*.
 
 Si las dos instalaciones reciben subidas a la vez durante un tiempo, se puede repetir: los JSON
-con el mismo nombre son la misma sesión. Pero la ficha (`.codea2-panel.json`) es un solo archivo:
-**rellenar fichas en un único servidor** o se pisarán al copiar.
+con el mismo nombre son la misma sesión. Pero el estado del panel (`.codea2-panel.json`) es un solo
+archivo: **editar listas y calificaciones en un único servidor** o se pisarán al copiar.
 
 ### 7. El APK
 
@@ -375,68 +375,59 @@ sirve para subir y no para leer.
 
 | Página | Qué hay |
 |---|---|
-| **Métricas** | La página principal. Por escenario: MC1 logro final, MC2 tiempo registrado y sus tres métricas (E1A–E4C), siempre con numerador, denominador y exclusiones, y el perfil de evidencias de los pilares de esa actividad (E1P–E4P). Una sola dificultad cada vez |
-| **Sesiones** | Una fila por partida, ordenable y con buscador. Desde aquí se excluye una sesión del análisis |
-| **Detalle de una sesión** | Sus métricas, línea de tiempo, cada intento (con su cercanía a la solución), selección, prueba y colocación con su hora, avisos de integridad, **ficha de sesión** y JSON original |
+| **Métricas** | La página principal. Por escenario: MC1 logro final, MC2 tiempo registrado y sus tres métricas (E1A–E4C), siempre con numerador, denominador, cobertura y exclusiones, el desglose por módulo o receptáculo y la tabla sesión por sesión. Una sola dificultad cada vez |
+| **Sesiones** | Una fila por partida, ordenable y con buscador, con participante, supervisor y calificación. Desde aquí se excluye una sesión del análisis |
+| **Detalle de una sesión** | Participante, supervisor y calificación; avisos de integridad; por escenario, sus métricas, los contadores de la aplicación y los eventos en el orden en que se cuentan; JSON original |
 | **Datos** | Las tablas, con vista previa, diccionario de columnas y descarga |
 | **Archivos** | Lo que hay en `uploads/` y su estado. Subida a mano de los JSON sacados del visor por cable |
 | **Personas** | Supervisores y la lista de estudiantes: el PIN es el código del estudiante. Alta de varios a la vez, lista para imprimir y PIN de sesiones que no están en la lista. Solo con la sesión iniciada, también con el panel público |
-| **Exploración** | Lo que no es métrica del estudio pero ayuda a preparar preguntas: tiempos sesión a sesión, secuencias probadas, cercanía a la solución intento a intento, qué opción se marcó y cuántas pruebas hizo falta en cada módulo, ajuste del bucle, qué ficha se puso en cada hueco |
 
 Los filtros de arriba (fechas, dificultad, PIN) valen para todo lo que hay debajo **y para las
 descargas**. En PIN se pueden poner varios, comodines y descartes: `0101 02* -0000`.
 
 ### Las métricas
 
-Siguen el documento «Métricas por escenario de CODEA2» (19/10/2026). Las reglas están en
-`codea2/metrics.py`:
+Son las del documento «Métricas por escenario de CODEA2» (19/10/2026) que salen del JSON, y
+**solo esas**. Se calculan solas con cada sesión que llega: no hay que rellenar nada para verlas.
+Las reglas están en `codea2/metrics.py`, una función por métrica:
+
+| Código | Métrica | Del JSON |
+|---|---|---|
+| MC1 | Logro final y % de finalización | `started`, `completed`, `timedOut` |
+| MC2 | Tiempo registrado | `totalSeconds` |
+| E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · fallos (F, PF) · errores por tipo | `attempts[].solved`, `failedAttempts`, contadores `error…` |
+| E2A · E2B · E2C | Decisiones (N) · elecciones incorrectas (F, PF) · primer acierto por módulo (A de M) | `selections[]`, `wrongSelections` |
+| E3A · E3B · E3C | Ejecuciones y primera resolución (N, K) · cambios del plan (C) · errores de la aplicación | `attempts[]`, `failedAttempts`, contadores `error…` |
+| E4A · E4B · E4C | Colocaciones (N) · colocaciones incorrectas (F, PF) · primer acierto por receptáculo (A de M) | `placements[]`, `wrongPlacements` |
 
 - La unidad es una sesión en un escenario; las dificultades no se mezclan.
 - Lo que no se puede calcular queda **sin dato**, nunca en cero (K de quien no resuelve, un
-  porcentaje con denominador cero).
-- **MC1** excluye del denominador los escenarios no iniciados, los que quedan sin cierre
-  confirmado y las interrupciones técnicas. El *motivo de cierre* de la ficha decide los dudosos.
-  Una sala que agota sus 5 minutos (`timedOut`, desde el 12/10/2026) es un resultado final:
-  cuenta como no completada, y la tarjeta dice cuántas hubo.
+  porcentaje sin denominador, C sin pares evaluables).
+- Los eventos se ordenan por `timestamp`, con el orden del JSON como desempate. Si alguno no trae
+  hora válida, se respeta el orden del JSON.
+- Los porcentajes se redondean a un decimal. Para un grupo se dan de dos maneras: el promedio de
+  los porcentajes de cada sesión y el global (ΣF/ΣN), que pesa más a quien genera más eventos.
+- **MC1** deja fuera del denominador los escenarios no iniciados y los que quedan sin cierre
+  confirmado. Una sala que agota sus 5 minutos (`timedOut`) o una sesión cerrada con el escenario
+  a medias es un resultado final: cuenta como no completado.
 - **MC2** solo usa el tiempo de escenarios completados cuyo cronómetro no tiene avisos
-  (`evento_antes`, `evento_despues`, `tiempo_distinto`). Una pausa del visor (`pausa`) no lo
-  invalida: el cronómetro del juego se para con ella y `totalSeconds` es el tiempo de juego.
-- Los porcentajes son el promedio de los porcentajes de cada sesión; el global (suma de F entre
-  suma de N) se muestra al lado.
-- En el escenario 3 no hay tasa de fallos: `solved = false` es una pasada intermedia.
-- El documento nombra campos del formato anterior. Con el actual (22/10/2026), E1C son choques y
-  usos inválidos (la secuencia incompleta queda en `attempts`), E3C es `failedAttempts` y comandos
-  inválidos, y F se cuenta de la lista porque `wrongSelections` y `wrongPlacements` ya no vienen.
-- `solutionPercent` y las pruebas del escenario 2 no son métricas del documento: se enseñan como
-  contexto: en el escenario 1, la tarjeta **E1S · Cercanía a la solución** (primer intento, media
-  y mejor de los fallidos); en el 3, la cercanía del primer intento en E3A; en el 2, las pruebas
-  fallidas en E2B.
-- **E1I · Número y orden de instrucciones** compara cada secuencia del escenario 1 con la solución
-  de su dificultad: instrucciones que faltan y que sobran (sin mirar el orden) y, de las que
-  coinciden, cuántas están en el orden de la solución. Vale también para los JSON anteriores al
-  22/10/2026. La clave copia `CodeaSolutions` de Unity y está en `codea2/solutions.py`, con una
-  versión por cada cambio de niveles: la de octubre y la de los niveles nuevos, vistos el
-  09/11/2026. Cada sesión se compara con la suya: la reconoce el intento que resolvió el
-  escenario 1 y, si no hubo ninguno, la fecha. **Si vuelven a cambiar los niveles, hay que añadir
-  la versión nueva** (no sustituir la anterior). El aviso `clave_distinta` salta cuando el
-  `solutionPercent` del visor no coincide con el de la clave. E1S usa también la cuenta
-  del panel y no la del visor, que el 22/10/2026 tomaba «Avanzar» como «Avanzar 2».
-- La duración de una sesión es su `totalSeconds`, que no cuenta el visor parado; el aviso
-  `visor_parado` dice cuándo el reloj se fue más de un minuto por encima. Dos eventos idénticos
-  con menos de 0,5 s (`duplicado_tecnico`) y las pruebas con nada marcado (`prueba_vacia`) se
-  avisan pero siguen contando: el documento pide verificarlos antes de descartarlos. Un `-1` en
-  `solutionPercent` o `remaining` es «sin dato», nunca un cero.
-- **E1P–E4P** (perfil de evidencias de los pilares) salen de la ficha, no del JSON: por cada
-  actividad, dos criterios por dimensión (D descomposición, TD toma de decisiones, PA pensamiento
-  algorítmico, RP reconocimiento de patrones). P vale 0, 50 o 100 solo con los dos criterios
-  evaluados; con un NO queda NC. Las dimensiones no se suman en una nota global. La toma de
-  decisiones sustituye a la abstracción.
+  (`evento_antes`, `evento_despues`, `tiempo_distinto`, `duracion_mayor`). El registrado se
+  conserva siempre en `recordedSeconds`. Una pausa del visor (`pausa`) no lo invalida.
+- F se contrasta con el contador de la aplicación (`failedAttempts`, `wrongSelections`,
+  `wrongPlacements`): si no coinciden se conservan los dos y salta el aviso `contador`.
+- En el escenario 3 no hay tasa de fallos: `solved = 0` es una ejecución sin resolución
+  registrada, y `failedAttempts` se guarda aparte.
+- El documento nombra contadores del formato anterior. Con el actual, el comando inválido del
+  escenario 1 llega como `errorInvalidUse` y la secuencia incompleta no viene; cada contador sale
+  con su nombre del JSON y vacío si no viene.
+- **Los perfiles de los pilares (E1P–E4P, registros O1–O4) no están en el panel:** son observación
+  del docente y se llevan por fuera. Se unen con estas métricas por `participant` y `file`.
 
-### Estudiantes y supervisores
+### Estudiantes, supervisores y calificación
 
-El **PIN de 4 cifras que se teclea en el visor es el código del estudiante**, el mismo en su
-sesión inicial y en la final. La identidad no está en las cifras sino en la **lista de
-estudiantes** de la página *Personas* (código, nombre, supervisor), que es la referencia:
+El **PIN de 4 cifras que se teclea en el visor es el código del estudiante**, el mismo en todas
+sus sesiones. La identidad no está en las cifras sino en la **lista de estudiantes** de la página
+*Personas* (código, nombre, supervisor), que es la referencia:
 
 - **Supervisores:** código de dos cifras y nombre. Un supervisor con estudiantes no se puede
   quitar; antes hay que pasarlos a otro.
@@ -447,81 +438,51 @@ estudiantes** de la página *Personas* (código, nombre, supervisor), que es la 
 - **Los códigos no se reutilizan.** Un estudiante que se va se marca como *retirado*: deja de salir
   en la lista impresa, pero su código no se le da a nadie más.
 - **El supervisor de un estudiante es el de la lista**, no el de sus cifras: si cambia de
-  supervisor se cambia ahí y conserva su código. Un supervisor con más de 99 estudiantes usa otro
-  bloque (sus códigos empiezan por otras dos cifras). Un PIN que no está en la lista toma como
+  supervisor se cambia ahí y conserva su código. Un PIN que no está en la lista toma como
   supervisor sus dos primeras cifras.
-- **Lista para imprimir** (una hoja por supervisor, con casillas *Inicial* y *Final*) y descarga
-  en CSV, sacadas de la misma lista: lo impreso y lo del panel no pueden diferir.
-- **Los nombres de los estudiantes son datos de menores:** solo se ven en *Personas* y en la ficha,
-  con la sesión iniciada (también con el panel público). Las tablas de datos llevan el código.
-- Las listas se guardan en `uploads/.codea2-panel.json`, junto a las fichas: entran en la copia
-  de seguridad (*Archivos → Descargar todos*) y en una migración a otro servidor.
-
-### La ficha de sesión
-
-Lo que el estudio necesita y el visor no sabe. Se rellena en la página de cada sesión: el
-momento (inicial o final), la ayuda recibida, el motivo de cierre y, por cada escenario, los dos
-criterios de cada dimensión (1, 0 o NO) con su evidencia, según las matrices del documento. Se
-guarda en `uploads/.codea2-panel.json` y sale en las tablas `sesiones`, `analisis` y `pilares`.
-
-- **Estudiante y supervisor no se escriben:** salen del PIN y de la lista. Si el estudiante o su
-  supervisor no están en la lista, la ficha ofrece añadirlos.
-- **Corregir el PIN:** si en el visor se tecleó mal, se escribe el correcto en la ficha. El JSON no
-  se toca: la columna `pin` sigue siendo el del visor, `participant` es el corregido y
+- **Corregir el PIN:** si en el visor se tecleó mal, se escribe el correcto en la página de la
+  sesión. El JSON no se toca: `pin` sigue siendo el del visor, `participant` es el corregido y
   `pinCorrected` vale 1. El filtro por PIN encuentra la sesión por los dos.
-- **Valores propuestos:** una ficha sin guardar propone *Sin ayuda* y *Completó la sesión*, y el
-  momento por orden: la primera sesión de un código, *Inicial*; las siguientes, *Final*. No cuentan
-  hasta que se pulsa **Guardar la ficha**: el motivo de cierre decide los casos dudosos de MC1, así
-  que una sesión que nadie ha revisado no se da por completada. Una vez guardada, la ficha muestra
-  lo guardado aunque sea *Sin indicar*.
-- Las fichas anteriores con observador escrito a mano lo conservan y se usa solo si el supervisor
-  no está en la lista. Las valoraciones de la ficha anterior (una por sesión, con abstracción)
-  siguen guardadas pero no se usan: no se atribuyen a una actividad ni se convierten en toma de
-  decisiones.
+- **Calificación:** un número de 0 a 100 por sesión, anotado en su página. Sale en las tablas
+  `sesiones` y `analisis` (columna `grade`).
+- **Lista para imprimir** (una hoja por supervisor) y descarga en CSV, sacadas de la misma lista.
+- **Los nombres de los estudiantes son datos de menores:** solo se ven en el panel con la sesión
+  iniciada (también con el panel público). Las tablas de datos llevan el código.
+- Las listas, las calificaciones y las exclusiones se guardan en `uploads/.codea2-panel.json`:
+  entran en la copia de seguridad (*Archivos → Descargar todos*) y en una migración.
 
 **Excluir no borra.** Una sesión excluida (una prueba interna, un duplicado) sigue en
-`uploads/`, pero deja de contar en el resumen, en los escenarios y en las descargas.
+`uploads/`, pero deja de contar en las métricas y en las descargas.
 
 ## Las tablas
 
-Todas llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave que las une.
+Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave que las une.
 
 | Tabla | Una fila por… |
 |---|---|
-| `analisis` | sesión y escenario, con las métricas del estudio (G, tiempo validado, N, F, K, primer acierto, cambios del plan, perfil de pilares) y por qué se excluye lo excluido. **La tabla para el estudio** |
-| `pilares` | sesión, escenario y dimensión valorados en la ficha: C1, C2, C, E, P y evidencias (sección 7.7) |
-| `sesiones` | sesión, con el resumen de los cuatro escenarios en columnas `e1_`…`e4_` y la ficha |
-| `escenarios` | sesión y escenario (lo mismo, en formato largo) |
-| `intentos` | pulsación de ejecutar en los escenarios 1 y 3, con `solutionPercent` y, en el 3, `remaining` |
-| `bloques` | bloque de cada secuencia, para analizar el orden |
-| `selecciones` | opción pulsada en el escenario 2, incluidas las que se quitan |
-| `pruebas` | pulsación de Probar en el escenario 2, con lo marcado (desde el 22/10/2026) |
-| `colocaciones` | ficha encajada en un hueco en el escenario 4 |
-| `eventos` | evento de la sesión, de cualquier escenario, en orden cronológico |
-| `avisos` | aviso de integridad |
-| `diccionario` | columna de cada tabla, con lo que mide |
+| `analisis` | sesión y escenario, con participante, supervisor, calificación, todas las métricas (G, tiempo validado, N, K, F, PF, A, M, P1, C), los contadores de la aplicación y por qué se excluye lo excluido. **La tabla para el estudio** (sección 9.1) |
+| `resumen` | dificultad, escenario e indicador: finalización, medianas y rangos, porcentajes de grupo de las dos maneras y consistencia de contadores (sección 9.2) |
+| `sesiones` | sesión: participante, supervisor, calificación, fechas y exclusión |
+| `eventos` | ejecución, selección o colocación, en el orden en que se cuenta, con su resultado y si entra en N |
+| `unidades` | sesión y módulo (escenario 2) o receptáculo (escenario 4): N, F, PF y primer acierto |
+| `avisos` | aviso de integridad (sección 8) |
+| `diccionario` | métrica y columna de cada tabla, con lo que mide |
 
 - Los nombres de columna son los del JSON cuando el dato sale tal cual (`failedAttempts`,
-  `wrongSelections`…), para cruzarlos con `VARIABLES_TELEMETRIA.md`.
+  `wrongSelections`…).
 - Las banderas van como 0/1; lo que no aplica a una fila queda **vacío**, nunca a cero.
 - Los tiempos van en segundos, redondeados a milésimas.
 - `pin` es texto. Para Excel, descargar el **.xlsx**: al abrir un CSV, Excel convierte `0101` en `101`.
-- Si un APK nuevo añade campos al JSON, aparecen solos al final de su tabla.
-- `timedOut` (la sala agotó su tiempo y la historia siguió) existe desde el 12/10/2026; en los
-  JSON anteriores queda vacío.
-- **Conviven dos formatos de JSON** (el del visor cambió el 06/10/2026) y las tablas los juntan.
-  Lo que un formato no trae queda vacío: `deviceId`, `totalSeconds` de la sesión,
-  `blocksConnected`, `blockResets`, `errorInvalidUse` y el `durationSeconds` de selecciones y
-  colocaciones solo existen en el nuevo; `blocksReleased`, `chipsReleased` y las deselecciones,
-  solo en el anterior. `wrongSelections` y `wrongPlacements` ya no vienen en el JSON: se cuentan
-  de la lista, así que la columna está completa en los dos.
+- **Conviven dos formatos de JSON** (el del visor cambió el 06/10/2026). Lo que un formato no trae
+  queda vacío. Las sesiones del formato anterior no entran en el análisis salvo con
+  `ANALYZE_OLD_FORMAT=1`.
 
 Para descargar desde un script, autenticación básica con la contraseña del panel:
 
 ```python
 import io, requests, pandas as pd
-r = requests.get("https://codea2.penginexr.com/exportar/sesiones.csv", auth=("codea", "CONTRASEÑA"))
-sesiones = pd.read_csv(io.BytesIO(r.content), dtype={"pin": str})
+r = requests.get("https://codea2.penginexr.com/exportar/analisis.csv", auth=("codea", "CONTRASEÑA"))
+analisis = pd.read_csv(io.BytesIO(r.content), dtype={"pin": str, "participant": str})
 ```
 
 Rutas: `/exportar/<tabla>.csv|json|xlsx`, `/exportar/todo.xlsx`, `/exportar/todo-csv.zip` y
@@ -530,8 +491,9 @@ Admiten los filtros en la URL: `?desde=2026-10-01&hasta=2026-10-31&dif=1&pin=01*
 
 ## Avisos de integridad
 
-Esta telemetría no falla reventando: falla saliendo a cero. El panel marca lo que huele a dato
-mal capturado, sesión por sesión. Son avisos, no errores: un cero puede ser legítimo.
+Son las verificaciones técnicas de la sección 8 del documento de métricas. Esta telemetría no
+falla reventando: falla saliendo a cero. El panel marca lo que huele a dato mal capturado, sesión
+por sesión. Son avisos, no errores: nada se corrige por suposición.
 
 | Aviso | Qué significa |
 |---|---|
@@ -539,15 +501,18 @@ mal capturado, sesión por sesión. Son avisos, no errores: un cero puede ser le
 | `nombre_distinto` | El archivo no se llama `{pin}_{sessionId}_{deviceId}.json` (o `{pin}_{sessionId}.json` en el formato anterior) |
 | `duplicada` | Otro archivo trae la misma sesión: cuenta doble mientras no se excluya una |
 | `pin_repetido` | Mismo PIN, contador y visor que otro archivo, pero otra hora de inicio |
-| `pin_desconocido` | El código no está en la lista de estudiantes: ¿PIN mal tecleado en el visor? Se corrige en la ficha. Solo salta cuando ya hay lista |
-| `pin_doble` | El mismo código tiene dos sesiones con el mismo momento: ¿el mismo estudiante dos veces o dos con el mismo PIN? Las excluidas no cuentan |
+| `pin_desconocido` | El código no está en la lista de estudiantes: ¿PIN mal tecleado en el visor? Se corrige en la página de la sesión. Solo salta cuando ya hay lista |
 | `sin_cierre` | La run no se cerró (`endedUtc` vacío) |
 | `evento_antes` | Un evento anterior al inicio de su escenario: el reto se abrió tarde y `totalSeconds` se queda corto |
 | `pausa` | El reloj del escenario supera a `totalSeconds` en más de 2 s: el visor estuvo en pausa. Solo informa: el tiempo sigue valiendo para MC2 |
 | `tiempo_distinto` | `totalSeconds` supera al reloj en más de 2 s: el cronómetro contó tiempo que no pasó. El tiempo queda fuera de MC2 |
-| `sin_tipo` | Intento del escenario 3 sin `itemType` |
+| `duracion_mayor` | Un evento con `durationSeconds` mayor que el `totalSeconds` de su escenario. El tiempo queda fuera de MC2 hasta comprobar qué mide cada cronómetro |
+| `evento_despues` | Un evento posterior al fin de su escenario. El tiempo queda fuera de MC2 |
+| `duplicado_tecnico` | Dos eventos idénticos con menos de 0,5 s: siguen contando hasta verificarlo con la aplicación |
+| `visor_parado` | El reloj de la sesión supera en más de un minuto a su `totalSeconds` |
+| `sin_tipo` | Ejecución del escenario 3 sin `itemType`: sus pares quedan fuera de E3B |
 | `agotado_y_completado` | Un escenario figura a la vez como completado y con el tiempo agotado |
-| `contador` | Un contador no coincide con lo que hay en su lista |
+| `contador` | `failedAttempts` (E1), `wrongSelections` (E2) o `wrongPlacements` (E4) no coincide con lo contado en la lista. Se conservan los dos valores. En E3 no se compara |
 | `agarres` | Se soltó más de lo que se agarró: agarres atribuidos a otro escenario |
 | `no_iniciado`, `sin_completar`, `eventos_sin_inicio`, `sin_eventos`, `sin_resuelto`, `resuelto_sin_completar`, `sin_registro`, `sin_inicio` | Un escenario cuyo estado no cuadra con sus eventos o con los escenarios siguientes |
 
@@ -572,7 +537,8 @@ protecciones, para no perder datos nunca:
   resube solo, con el mismo nombre, una sesión que subió a medias y luego siguió: lo que queda
   visible es siempre lo último.
 
-Dentro de `uploads/` el panel solo escribe eso y `.codea2-panel.json` (sesiones excluidas y notas).
+Dentro de `uploads/` el panel solo escribe eso y `.codea2-panel.json` (exclusiones, calificaciones,
+PIN corregidos y listas de personas).
 
 > **No quitar del repositorio los JSON de `uploads/` que ya están versionados.** Un
 > `git rm --cached` haría que el siguiente `git pull` los borrase de la Pi. Los que lleguen
@@ -622,14 +588,14 @@ json-uploader/
   codea2/store.py         carpeta de subidas: lectura tolerante, guardado, estado del panel
   codea2/model.py         una sesión normalizada y los filtros
   codea2/checks.py        avisos de integridad
-  codea2/tables.py        las tablas
-  codea2/metrics.py       las métricas del estudio y la tabla de análisis
-  codea2/sheet.py         la ficha de sesión
-  codea2/stats.py         descriptivos y datos de los gráficos de Exploración
+  codea2/metrics.py       las métricas del documento: una función por métrica y el resumen de grupo
+  codea2/people.py        participante y supervisor a partir del PIN y las listas; la calificación
+  codea2/tables.py        las tablas de descarga
   codea2/exports.py       CSV, JSON, Excel y ZIP
   templates/, static/     el panel (sin dependencias externas ni CDN)
   tests/                  pruebas
 JSON Samples/             sesiones de ejemplo con el formato actual; las usan las pruebas
                           (las del formato anterior y las de los niveles nuevos, en json-uploader/tests/fixtures/)
-uploads/                  los JSON subidos (volumen del contenedor)
+uploads/                  los JSON subidos (volumen del contenedor). Los siete versionados son los
+                          registros del documento de métricas: las pruebas comprueban sus ejemplos
 ```

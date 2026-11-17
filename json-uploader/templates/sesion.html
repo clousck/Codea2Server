@@ -3,19 +3,18 @@
 {% set active = 'sesiones' %}
 {% block title %}PIN {{ run.pin }} · sesión {{ run.session_id }}{% endblock %}
 
-{% macro result(row, scenario) %}
-{% if scenario.meta.events_key == 'attempts' %}
-  {% if row.solved %}<span class="status ok">Resolvió el escenario</span>
-  {% elif scenario.number == 3 %}<span class="status neutral">Pasada intermedia</span>
-  {% else %}<span class="status bad">No llegó a la meta</span>{% endif %}
-{% elif scenario.meta.events_key == 'selections' %}
-  {% if not row.selected %}<span class="status neutral">La quitó</span>
-  {% elif row.correct %}<span class="status ok">Correcta</span>
-  {% else %}<span class="status bad">Incorrecta</span>{% endif %}
-{% else %}
-  {% if row.correct %}<span class="status ok">Encaja</span>{% else %}<span class="status bad">No es la del hueco</span>{% endif %}
-{% endif %}
+{% macro result(row, number) %}
+{% if row.result is none %}<span class="sub">sin resultado</span>
+{% elif number in (1, 3) %}
+  {% if row.result %}<span class="status ok">solved = 1</span>
+  {% elif number == 3 %}<span class="status neutral" title="Ejecución sin resolución registrada: no es automáticamente un fallo">solved = 0</span>
+  {% else %}<span class="status bad">solved = 0</span>{% endif %}
+{% elif row.selected == false %}<span class="status neutral" title="Deselección: no cuenta como decisión">quitada</span>
+{% elif row.result %}<span class="status ok">correcta</span>
+{% else %}<span class="status bad">incorrecta</span>{% endif %}
 {% endmacro %}
+
+{% macro value(v, unit='') %}{{ (v|num ~ unit) if v is not none else 'sin dato' }}{% endmacro %}
 
 {% block content %}
 <div class="page-head">
@@ -27,10 +26,10 @@
       {% if run.device_id %}<span class="tag" title="Código del visor">Visor {{ run.device_id }}</span>{% endif %}
       {% if run.excluded %}<span class="tag">Excluida del análisis</span>{% endif %}
       {% if run.legacy %}<span class="tag" title="JSON anterior al 06/10/2026: no entra en el análisis">Formato anterior</span>{% endif %}
-      {% if run.sheet.pinCorrected %}<span class="tag" title="El visor mandó el PIN {{ run.sheet.visorPin }}">PIN corregido: {{ run.sheet.participant }}</span>{% endif %}
-      {% if can_edit and run.sheet.participantName %}<span class="tag" title="Estudiante {{ run.sheet.participant }}">{{ run.sheet.participantName }}</span>{% endif %}
-      {% if run.sheet.supervisorName %}<span class="tag" title="Supervisor {{ run.sheet.supervisor }}">{{ run.sheet.supervisorName }}</span>{% endif %}
-      {% if run.sheet.moment %}<span class="tag">{{ sheet.MOMENTS[run.sheet.moment] }}</span>{% endif %}
+      {% if run.person.pinCorrected %}<span class="tag" title="El visor mandó el PIN {{ run.person.visorPin }}">PIN corregido: {{ run.person.participant }}</span>{% endif %}
+      {% if can_edit and run.person.participantName %}<span class="tag" title="Estudiante {{ run.person.participant }}">{{ run.person.participantName }}</span>{% endif %}
+      {% if run.person.supervisorName %}<span class="tag" title="Supervisor {{ run.person.supervisor }}">{{ run.person.supervisorName }}</span>{% endif %}
+      {% if run.grade %}<span class="tag">Calificación {{ run.grade|replace('.', ',') }}</span>{% endif %}
       {{ run.started_at|dt('%d/%m/%Y, %H:%M:%S') }} · {{ run.seconds|clock }} min ·
       {{ run.scenarios_completed }} de {{ SCENARIOS|length }} escenarios completados
     </p>
@@ -43,6 +42,37 @@
 </div>
 
 <div class="stack">
+  {% if can_edit %}
+  <section class="card" id="identidad">
+    <h3>Participante, supervisor y calificación</h3>
+    <p class="sub">El participante y el supervisor salen del PIN y de la lista de <a href="{{ url_for('personas') }}">Personas</a>. La observación de los pilares se lleva fuera del panel.</p>
+    <form method="post" action="{{ url_for('sesion_estado', run_id=run.id) }}" class="card-body ficha">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <div class="ficha-row">
+        <label title="El PIN que mandó el visor. Si se tecleó mal, escribe aquí el correcto: el JSON no se toca">Código de participante (PIN)
+          <input type="text" name="pinFix" value="{{ run.person.participant if run.person.pinCorrected else '' }}" placeholder="{{ run.person.visorPin }}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" style="width: 90px" aria-label="PIN corregido">
+          <span class="sub">{% if run.person.pinCorrected %}El visor mandó {{ run.person.visorPin }}{% else %}Solo para corregir un PIN mal tecleado{% endif %}</span>
+        </label>
+        <label>Participante
+          <input type="text" value="{{ run.person.participantName }}" readonly placeholder="{{ 'No está en la lista' if not run.person.listed else '' }}">
+          {% if not run.person.listed %}<span class="sub"><a href="{{ url_for('personas') }}#estudiantes">Añadir el {{ run.person.participant }} a la lista</a></span>{% elif run.person.retired %}<span class="sub">Retirado de la lista</span>{% endif %}
+        </label>
+        <label>Supervisor
+          <input type="text" value="{{ run.person.supervisorName }}" readonly placeholder="{{ 'Supervisor ' ~ run.person.supervisor ~ ' sin nombre' if run.person.supervisor else 'Sin supervisor' }}" title="El supervisor {{ run.person.supervisor }}, de la lista de estudiantes">
+          {% if run.person.supervisor and not run.person.supervisorListed %}<span class="sub"><a href="{{ url_for('personas', codigo=run.person.supervisor) }}">Añadir el supervisor {{ run.person.supervisor }}</a></span>{% endif %}
+        </label>
+        <label>Calificación
+          <input type="text" name="grade" value="{{ run.grade|replace('.', ',') }}" inputmode="decimal" maxlength="6" style="width: 90px" placeholder="0 a 100" aria-label="Calificación de la sesión">
+          <span class="sub">Número de 0 a 100; vacía, sin calificación</span>
+        </label>
+      </div>
+      <input type="hidden" name="excluded" value="0">
+      <label class="switch"><input type="checkbox" name="excluded" value="1"{% if run.excluded %} checked{% endif %}> Excluir esta sesión del análisis (sigue guardada)</label>
+      <div><button class="btn primary" type="submit">Guardar</button></div>
+    </form>
+  </section>
+  {% endif %}
+
   {% if run.issues %}
   <div class="notice" role="note">
     <div>
@@ -56,262 +86,109 @@
   </div>
   {% endif %}
 
-  {% if timeline %}
-  <figure class="card" style="margin: 0">
-    <h3>Línea de tiempo</h3>
-    <p class="sub">Los tramos son los escenarios; encima, cada intento, selección o colocación. Lo que queda entre tramos es narración y traslado.</p>
-    <div class="card-body tl">
-      <div class="tl-marks">
-        {% for mark in timeline.marks %}
-        <span class="tl-mark {{ mark.state }}" tabindex="0" style="left: {{ mark.x|css }}"
-              data-tip-value="{{ mark.label }} · {{ mark.seconds|clock }}"
-              data-tip="{{ mark.detail }}"
-              data-tip-note="{{ SCENARIOS[mark.scenario].short }} · {{ {'ok': 'acierto', 'bad': 'error', 'neutral': 'ni acierto ni error'}[mark.state] }}"></span>
-        {% endfor %}
-      </div>
-      <div class="tl-track">
-        {% for segment in timeline.segments %}
-        <div class="tl-seg" tabindex="0" style="left: {{ segment.left|css }}; width: {{ segment.width|css }}"
-             data-tip-value="{{ segment.seconds|clock }}"
-             data-tip="{{ segment.meta.short }} · {{ segment.meta.name }}"
-             data-tip-note="empezó en el minuto {{ segment.start|clock }}{{ '' if segment.completed else ' · sin completar' }}">
-          {%- if segment.width >= 0.05 %}{{ segment.meta.short }}{% endif -%}
-        </div>
-        {% endfor %}
-      </div>
-      <div class="axis-x" aria-hidden="true">
-        {% for tick in timeline.ticks %}<span style="left: {{ tick.x|css }}">{{ tick.seconds|clock }}</span>{% endfor %}
-      </div>
-      <div class="legend" style="margin-top: 8px">
-        <span><i class="key seg"></i>Escenario</span>
-        <span><i class="key ok"></i>Acierto</span>
-        <span><i class="key bad"></i>Error</span>
-        <span><i class="key neutral"></i>Ni acierto ni error</span>
-      </div>
-    </div>
-  </figure>
-  {% endif %}
-
   {% for number, scenario in run.scenarios.items() %}
   {% set meta = scenario.meta %}
-  {% set rows = details[number] %}
+  {% set m = measures[number] %}
+  {% set rows = events[number] %}
   <section class="card" id="e{{ number }}">
     <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px">
       <h3>{{ meta.short }} · {{ meta.name }}</h3>
-      {% if scenario.completed %}<span class="status ok">Completado en {{ scenario.total_seconds|clock }}</span>
+      {% if scenario.completed %}<span class="status ok">Completado</span>
       {% elif scenario.timed_out %}<span class="status neutral">Tiempo de la sala agotado</span>
       {% elif scenario.started %}<span class="status neutral">Iniciado, sin completar</span>
       {% else %}<span class="sub">No se inició</span>{% endif %}
     </div>
 
-    {% if scenario.present and (scenario.started or rows) %}
-    {% set m = measures[number] %}
-    <ul class="pairs measures" title="Métricas del estudio para esta sesión">
-      {% if m.K is not none or meta.events_key == 'attempts' %}<li><span>K · primera resolución</span>{{ m.K if m.K is not none else 'sin dato' }}</li>{% endif %}
-      {% if m.N is not none %}<li><span>N · evaluables</span>{{ m.N }}</li>{% endif %}
-      {% if m.F is not none %}<li><span>F · incorrectos</span>{{ m.F }}{% if m.PF is not none %} ({{ m.PF|num }} %){% endif %}</li>{% endif %}
-      {% if m.M is not none %}<li><span>Primer acierto</span>{{ m.A }} de {{ m.M }}{% if m.P1 is not none %} ({{ m.P1|num }} %){% endif %}</li>{% endif %}
-      {% if number == 3 %}<li><span>C · cambios del plan</span>{{ m.C if m.C is not none else 'sin dato' }}</li>{% endif %}
-      {% if m.tries is not none %}<li title="Pruebas (Probar) que no repararon el módulo"><span>Pruebas fallidas</span>{{ m.failedTries }} de {{ m.tries }}</li>{% endif %}
-      {% if m.S1 is not none %}<li title="solutionPercent del primer intento. Contexto, no métrica del documento"><span>{{ 'E1S · ' if number == 1 }}Cercanía del 1.er intento</span>{{ m.S1|num(0) }} %</li>{% endif %}
-      {% if m.I1order is not none %}<li title="E1I · frente a la clave de soluciones"><span>E1I · 1.er intento</span>faltan {{ m.I1missing }} · sobran {{ m.I1extra }} · {{ m.I1order|num(0) }} % en orden</li>{% endif %}
-      {% if m.Smean is not none %}<li title="E1S · media y mejor solutionPercent de los {{ m.Sn }} intentos que no resolvieron"><span>E1S · Intentos fallidos</span>media {{ m.Smean|num(0) }} % · mejor {{ m.Sbest|num(0) }} %</li>{% endif %}
-      {% if scenario.started %}<li><span>Tiempo registrado</span>{{ m.recorded|secs }}{% if m.timeWhy %} · fuera de MC2 ({{ m.timeWhy }}){% endif %}</li>{% endif %}
+    {% if not scenario.present %}
+    <p class="sub" style="margin-top: 8px">El JSON no trae este escenario.</p>
+    {% else %}
+    <ul class="pairs measures" title="Métricas del documento para esta sesión">
+      <li title="{{ DEFINITIONS.MC1.rule }}"><span>MC1 · G</span>{{ m.G if m.G is not none else 'sin dato' }}{% if m.G_why %} ({{ m.G_why }}){% endif %}</li>
+      <li title="{{ DEFINITIONS.MC2.rule }}"><span>MC2 · tiempo</span>{% if m.seconds is not none %}{{ m.seconds|secs }} · {{ (m.seconds / 60)|num(2) }} min{% elif m.recorded %}sin dato (registrado {{ m.recorded|secs }}: {{ m.time_why }}){% else %}sin dato{% endif %}</li>
+      {% if scenario.started %}
+      {% if number in (1, 3) %}
+      <li title="{{ DEFINITIONS[meta.short ~ 'A'].rule }}"><span>{{ meta.short }}A · N · K</span>{{ m.N }} · {{ m.K if m.K is not none else 'sin K' }}</li>
+      {% endif %}
+      {% if number == 1 %}
+      <li title="{{ DEFINITIONS.E1B.rule }}"><span>E1B · F de N</span>{{ m.F }} de {{ m.N }} · {{ value(m.PF, ' %') }}</li>
+      {% elif number == 3 %}
+      <li title="Ejecuciones con solved = 0: sin resolución registrada, no fallos"><span>E3A · sin resolución</span>{{ m.unsolved }}</li>
+      <li title="{{ DEFINITIONS.E3B.rule }}"><span>E3B · C</span>{{ m.C if m.C is not none else 'sin dato' }} ({{ m.pairs }} pares evaluables, {{ m.pairsExcluded }} excluidos)</li>
+      {% else %}
+      <li title="{{ DEFINITIONS[meta.short ~ 'A'].rule }}"><span>{{ meta.short }}A · N</span>{{ m.N }}</li>
+      <li title="{{ DEFINITIONS[meta.short ~ 'B'].rule }}"><span>{{ meta.short }}B · F de N</span>{{ m.F }} de {{ m.N }} · {{ value(m.PF, ' %') }}</li>
+      <li title="{{ DEFINITIONS[meta.short ~ 'C'].rule }}"><span>{{ meta.short }}C · A de M</span>{{ m.A }} de {{ m.M }} · {{ value(m.P1, ' %') }}{% if number == 2 %} · cobertura {{ m.M }} de 3{% endif %}</li>
+      {% endif %}
+      {% if m.consistent is not none %}
+      <li title="Control de consistencia (sección 8.4)"><span>F frente al contador</span>{% if m.consistent %}coincide ({{ m.control }}){% else %}<span class="status warn">no coincide: el contador vale {{ m.control }}</span>{% endif %}</li>
+      {% endif %}
+      {% endif %}
     </ul>
-    {% if sheet.has_profile(run.sheet, number) %}
-    <ul class="pairs measures" title="E{{ number }}P · perfil de evidencias de la ficha">
-      {% for key, (name, short, code, _, _) in sheet.PILLARS.items() %}
-      {% set p = sheet.profile(run.sheet, number, key) %}
-      <li title="{{ name }} ({{ code }}): criterio 1 = {{ p.c1 or 'sin valorar' }}, criterio 2 = {{ p.c2 or 'sin valorar' }}"><span>E{{ number }}P · {{ short }}</span>{{ p.C }} de 2 · {{ (p.P ~ ' %') if p.P is not none else 'NC' }}</li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    <ul class="pairs">
+    <ul class="pairs" title="Contadores de la aplicación, tal como vienen en el JSON">
       <li><span>Inicio</span>{{ scenario.started_at|dt('%H:%M:%S') }}</li>
-      <li><span>{{ meta.events_label }}</span>{{ rows|length }}</li>
-      {% for key in meta.counters if scenario.counter(key) is not none %}
-      <li title="{{ key }}: {{ COUNTER_DOCS[key] }}"><span>{{ COUNTER_LABELS[key] }}</span>{{ scenario.counter(key) }}</li>
+      {% for key in meta.counters if m.counters[key] is not none %}
+      <li title="{{ key }}: {{ COUNTER_DOCS[key] }}"><span>{{ COUNTER_LABELS[key] }}</span>{{ m.counters[key] }}</li>
       {% endfor %}
     </ul>
+
+    {% if m.units %}
+    <div class="card-body table-wrap">
+      <table class="data compact">
+        <thead><tr><th>{{ meta.unit_label }}</th><th class="n">N</th><th class="n">F</th><th class="n">% de error</th><th>Primera decisión</th></tr></thead>
+        <tbody>
+          {% for unit in m.units %}
+          <tr><td>{{ unit.unit }}</td><td class="n">{{ unit.N }}</td><td class="n">{{ unit.F }}</td><td class="n">{{ value(unit.PF, ' %') }}</td>
+            <td>{% if unit.first %}<span class="status ok">correcta</span>{% else %}<span class="status bad">incorrecta</span>{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
 
     {% if rows %}
-    <div class="card-body table-wrap">
-      <table class="data">
-        <thead>
-          <tr>
-            <th class="n">#</th>
-            <th>Hora</th>
-            <th class="n" title="Segundos desde el inicio del escenario">Desde el inicio</th>
-            <th class="n" title="durationSeconds: lo que tardó desde la acción anterior. En los intentos no cuenta la ejecución">Tardó</th>
-            {% if meta.events_key == 'attempts' %}
-            {% if number == 3 %}<th class="n">Repeticiones</th><th class="n" title="remaining: objetos de ese tipo que quedaban por trasladar">Quedaban</th><th>Ficha de tipo</th>{% endif %}
-            <th>Secuencia</th>
-            <th class="n" title="solutionPercent: parecido de la secuencia con la solución, en número y orden de instrucciones">Cercanía</th>
-            {% if number == 1 %}<th class="n" title="E1I · Instrucciones de la solución que faltan y que sobran, sin mirar el orden">Faltan · sobran</th><th class="n" title="E1I · De las instrucciones que coinciden, cuántas están en el orden de la solución">En orden</th>{% endif %}
-            {% elif meta.events_key == 'selections' %}
-            <th>Módulo</th><th>Opción</th>
-            {% else %}
-            <th>Hueco</th><th>Ficha colocada</th>
-            {% endif %}
-            <th>Resultado</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in rows %}
-          <tr>
-            <td class="n">{{ row.index }}</td>
-            <td class="nowrap">{{ row.at|dt('%H:%M:%S') }}</td>
-            <td class="n">{{ row.offset|secs }}</td>
-            <td class="n">{{ row.event.durationSeconds|secs if row.event.durationSeconds is number else '—' }}</td>
-            {% if meta.events_key == 'attempts' %}
-            {% if number == 3 %}
-            <td class="n">{{ row.repetitions if row.repetitions is not none else '—' }}</td>
-            <td class="n">{{ row.remaining if row.remaining is not none else '—' }}</td>
-            <td>{{ row.event.itemType or '(sin ficha)' }}</td>
-            {% endif %}
-            <td>{{ ui.blocks(row.blocks) }}</td>
-            <td class="n">{{ (row.percent|num(0) ~ ' %') if row.percent is not none else '—' }}</td>
-            {% if number == 1 %}
-            <td class="n">{% if row.key %}{{ row.key.missing }} · {{ row.key.extra }}{% else %}—{% endif %}</td>
-            <td class="n">{% if row.key and row.key.orderPct is not none %}{{ row.key.inOrder }} de {{ row.key.common }}{% else %}—{% endif %}</td>
-            {% endif %}
-            {% elif meta.events_key == 'selections' %}
-            <td>{{ row.event.module }}</td>
-            <td>{{ row.event.option }}</td>
-            {% else %}
-            <td><code>{{ row.event.socket }}</code></td>
-            <td><code>{{ row.event.chip }}</code></td>
-            {% endif %}
-            <td>{{ result(row, scenario) }}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% else %}
-    <p class="sub" style="margin-top: 12px">Sin {{ meta.events_label|lower }} registrados.</p>
+    <details class="table-view">
+      <summary>{{ meta.events_label }} en el orden en que se cuentan ({{ rows|length }})</summary>
+      <div class="table-wrap">
+        <table class="data compact">
+          <thead>
+            <tr>
+              <th class="n" title="Orden por timestamp; entre paréntesis, la posición en el JSON">#</th>
+              <th>Hora</th>
+              <th class="n" title="Segundos desde el inicio del escenario">Desde el inicio</th>
+              {% if number in (1, 3) %}
+              <th>Secuencia</th>
+              {% if number == 3 %}<th class="n">Repeticiones</th><th>Objeto</th>{% endif %}
+              {% elif number == 2 %}<th>Módulo</th><th>Opción</th>
+              {% else %}<th>Receptáculo</th><th>Chip</th>{% endif %}
+              <th>Resultado</th>
+              <th title="Entra en N">Cuenta</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr{% if not row.counted %} class="dim"{% endif %}>
+              <td class="n">{{ row.order }}{% if row.index != row.order %} <span class="sub">({{ row.index }})</span>{% endif %}</td>
+              <td class="nowrap">{{ row.at|dt('%H:%M:%S') }}</td>
+              <td class="n">{{ scenario.offset(row.event)|secs }}</td>
+              {% if number in (1, 3) %}
+              <td>{{ ui.blocks(row.event.sequence if row.event.sequence is iterable and row.event.sequence is not string else []) }}</td>
+              {% if number == 3 %}<td class="n">{{ row.event.repetitions if row.event.repetitions is not none else '—' }}</td><td>{{ row.event.itemType or '(vacío)' }}</td>{% endif %}
+              {% elif number == 2 %}<td>{{ row.event.module }}</td><td>{{ row.event.option }}</td>
+              {% else %}<td><code>{{ row.event.socket }}</code></td><td><code>{{ row.event.chip }}</code></td>{% endif %}
+              <td>{{ result(row, number) }}{% if row.first %} <span class="tag" title="Primera decisión evaluable de este {{ meta.unit_label|lower }}">1.ª</span>{% endif %}</td>
+              <td>{{ 'sí' if row.counted else 'no' }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </details>
+    {% elif scenario.started %}
+    <p class="sub" style="margin-top: 12px">Sin {{ meta.events_label|lower }} registradas.</p>
     {% endif %}
-
-    {% if tries[number] %}
-    <h3 style="margin-top: 20px">{{ meta.tries_label }}</h3>
-    <p class="sub">Cada vez que pulsó Probar, con lo que tenía marcado en ese módulo.</p>
-    <div class="card-body table-wrap">
-      <table class="data">
-        <thead>
-          <tr>
-            <th class="n">#</th><th>Hora</th>
-            <th class="n" title="Segundos desde el inicio del escenario">Desde el inicio</th>
-            <th class="n" title="durationSeconds: lo que tardó desde la prueba anterior">Tardó</th>
-            <th>Módulo</th><th>Marcado al probar</th>
-            <th class="n" title="Correctas e incorrectas entre las marcadas">Bien · mal</th>
-            <th class="n" title="solutionPercent: acertadas entre la unión de marcadas y correctas">Cercanía</th>
-            <th>Resultado</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for row in tries[number] %}
-          <tr>
-            <td class="n">{{ row.index }}</td>
-            <td class="nowrap">{{ row.at|dt('%H:%M:%S') }}</td>
-            <td class="n">{{ row.offset|secs }}</td>
-            <td class="n">{{ row.event.durationSeconds|secs if row.event.durationSeconds is number else '—' }}</td>
-            <td>{{ row.event.module }}</td>
-            <td>{{ ui.blocks(row.options) }}</td>
-            <td class="n">{{ row.event.correctSelected if row.event.correctSelected is number else '—' }} · {{ row.event.wrongSelected if row.event.wrongSelected is number else '—' }}</td>
-            <td class="n">{{ (row.percent|num(0) ~ ' %') if row.percent is not none else '—' }}</td>
-            <td>{% if row.solved %}<span class="status ok">Reparó el módulo</span>{% else %}<span class="status bad">No lo reparó</span>{% endif %}</td>
-          </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    {% endif %}
-    {% elif not scenario.present %}
-    <p class="sub" style="margin-top: 8px">El JSON no trae este escenario.</p>
     {% endif %}
   </section>
   {% endfor %}
-
-  {% if can_edit %}
-  <section class="card" id="ficha">
-    <h3>Ficha de sesión</h3>
-    <p class="sub">Lo que el estudio necesita y el visor no puede saber. Todo es opcional y se puede completar más tarde.</p>
-    <form method="post" action="{{ url_for('sesion_estado', run_id=run.id) }}" class="card-body ficha">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <div class="ficha-row">
-        <label title="El PIN que mandó el visor. Si se tecleó mal, escribe aquí el correcto: el JSON no se toca">Código de participante (PIN)
-          <input type="text" name="pinFix" value="{{ run.sheet.pinFix or '' }}" placeholder="{{ run.sheet.visorPin }}" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" style="width: 90px" aria-label="PIN corregido">
-          <span class="sub">{% if run.sheet.pinCorrected %}El visor mandó {{ run.sheet.visorPin }}{% else %}Solo para corregir un PIN mal tecleado{% endif %}</span>
-        </label>
-        <label>Participante
-          <input type="text" value="{{ run.sheet.participantName }}" readonly placeholder="{{ 'No está en la lista' if not run.sheet.listed else '' }}">
-          {% if not run.sheet.listed %}<span class="sub"><a href="{{ url_for('personas') }}#estudiantes">Añadir el {{ run.sheet.participant }} a la lista</a></span>{% elif run.sheet.retired %}<span class="sub">Retirado de la lista</span>{% endif %}
-        </label>
-        <label>Supervisor
-          <input type="text" value="{{ run.sheet.supervisorName if run.sheet.supervisorListed else '' }}" readonly placeholder="{{ 'Supervisor ' ~ run.sheet.supervisor ~ ' sin nombre' if run.sheet.supervisor else 'Sin supervisor' }}" title="El supervisor {{ run.sheet.supervisor }}, de la lista de estudiantes">
-          {% if run.sheet.supervisor and not run.sheet.supervisorListed %}<span class="sub"><a href="{{ url_for('personas', codigo=run.sheet.supervisor) }}">Añadir el supervisor {{ run.sheet.supervisor }}</a></span>{% endif %}
-        </label>
-        {% set moment = sheet.value(run.sheet, 'moment') %}{% set help = sheet.value(run.sheet, 'help') %}{% set closure = sheet.value(run.sheet, 'closure') %}
-        <label title="Si la ficha no se ha guardado, se propone por orden: la primera sesión del código es la inicial y las siguientes, la final">Momento
-          <select name="moment"><option value="">Sin indicar</option>{% for value, label in sheet.MOMENTS.items() %}<option value="{{ value }}"{% if moment == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-        </label>
-        <label>Ayuda recibida
-          <select name="help"><option value="">Sin indicar</option>{% for value, label in sheet.HELP.items() %}<option value="{{ value }}"{% if help == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-        </label>
-        <label title="Con «interrupción técnica», los escenarios sin terminar no cuentan en el logro final">Motivo de cierre
-          <select name="closure"><option value="">Sin indicar</option>{% for value, label in sheet.CLOSURES.items() %}<option value="{{ value }}"{% if closure == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
-        </label>
-      </div>
-
-      <p class="sub">Perfil de evidencias de cada actividad (E1P a E4P). Cada criterio: <strong>1</strong> si se evidencia, <strong>0</strong> si hubo oportunidad suficiente y no, <strong>NO</strong> si no hubo oportunidad o evidencia. Recoger el plan y la predicción antes de ejecutar; no sustituir después el primer resultado por la mejor respuesta. Anotar la ayuda y el momento en la evidencia.</p>
-      {% for number, scenario in run.scenarios.items() %}
-      <details class="table-view" id="ficha-e{{ number }}"{% if sheet.has_profile(run.sheet, number) or (scenario.started and loop.first) %} open{% endif %}>
-        <summary>E{{ number }}P · {{ TITLES[number][0] }}{% if not scenario.started %} <span class="sub">(no se inició)</span>{% endif %}</summary>
-        <div class="table-wrap">
-          <table class="data compact">
-            <thead><tr><th>Dimensión</th><th>Criterio 1</th><th>Criterio 2</th></tr></thead>
-            <tbody>
-              {% for key, (name, short, code, _, _) in sheet.PILLARS.items() %}
-              {% set observed = sheet.MATRIX[number][key] %}
-              {% set p = sheet.profile(run.sheet, number, key) %}
-              <tr>
-                <td>
-                  <strong>{{ short }}</strong> · {{ name }}<div class="sub mono">{{ code }}</div>
-                  <div class="sub"><em>{{ observed[2] }}</em></div>
-                  <div class="sub">{{ p.C }} de 2 · {{ (p.P ~ ' %') if p.P is not none else 'NC' }}</div>
-                </td>
-                {% for criterion in (1, 2) %}
-                <td>
-                  <div class="sub">{{ observed[criterion - 1] }}</div>
-                  <select name="{{ sheet.criterion(number, key, criterion) }}" aria-label="E{{ number }}, {{ name }}, criterio {{ criterion }}">
-                    <option value="">Sin valorar</option>
-                    {% for value, label in sheet.CODES.items() %}<option value="{{ value }}"{% if run.sheet[sheet.criterion(number, key, criterion)] == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                  </select>
-                  <textarea name="{{ sheet.evidence(number, key, criterion) }}" maxlength="500" placeholder="Frase, secuencia o esquema; ayuda y momento" aria-label="Evidencia de E{{ number }}, {{ name }}, criterio {{ criterion }}">{{ run.sheet[sheet.evidence(number, key, criterion)] }}</textarea>
-                </td>
-                {% endfor %}
-              </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      </details>
-      {% endfor %}
-
-      <label class="sub" style="display: grid; gap: 4px">Nota
-        <textarea name="note" maxlength="2000" placeholder="Por ejemplo: prueba interna, se quitó el visor en el escenario 2…">{{ run.note }}</textarea>
-      </label>
-      <input type="hidden" name="excluded" value="0">
-      <label class="switch"><input type="checkbox" name="excluded" value="1"{% if run.excluded %} checked{% endif %}> Excluir esta sesión del análisis (sigue guardada)</label>
-      <div><button class="btn primary" type="submit">Guardar la ficha</button></div>
-    </form>
-  </section>
-  {% elif run.note %}
-  <section class="card">
-    <h3>Nota</h3>
-    <p style="margin-top: 8px">{{ run.note }}</p>
-  </section>
-  {% endif %}
 
   <section class="card">
     <h3>JSON original</h3>

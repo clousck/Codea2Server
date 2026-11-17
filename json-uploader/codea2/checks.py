@@ -1,16 +1,15 @@
-"""Avisos de integridad.
+"""Avisos de integridad: las verificaciones técnicas de la sección 8 del documento de métricas.
 
 Esta telemetría no falla reventando: falla saliendo a cero. Un escenario que nunca
 arrancó o un contador que nadie incrementó dan un JSON válido y vacío. Aquí se busca
-lo que huele a cable olvidado. Son avisos y no errores: un cero puede ser legítimo.
+lo que huele a cable olvidado. Son avisos y no errores: nada se corrige por suposición,
+y los que ponen en duda el cronómetro dejan el tiempo fuera de MC2 (metrics.TIME_ISSUES).
 """
 
 from collections import defaultdict
 from datetime import timedelta
 
-from .model import Issue, as_flag, as_float, as_int, is_selected, parse_utc, solution_percent
-from .solutions import compare
-from . import sheet as ficha
+from .model import Issue, as_flag, as_float, as_int, is_selected, parse_utc
 
 # Margen para dar un evento por posterior al fin de su escenario. Hacia el inicio no hay
 # margen: el reto se abre antes de la narración, así que un evento anterior, aunque sea
@@ -79,14 +78,12 @@ def _check_scenario(run, number, scenario, add):
     if scenario.started_at is None:
         add("sin_inicio", "Figura como iniciado, pero sin startedUtc.", number)
 
-    # En el escenario 2 lo que resuelve es la prueba (Probar), no la selección
-    tries = events if scenario.meta.events_key == "attempts" else scenario.tries
-    solved = [e for e in tries if as_flag(e.get("solved"))]
+    solved = [e for e in events if scenario.meta.events_key == "attempts" and as_flag(e.get("solved"))]
     if scenario.completed:
         if not events:
             add("sin_eventos", "Completado sin ningún evento registrado.", number)
-        elif (scenario.meta.events_key == "attempts" or scenario.has_tries) and not solved:
-            add("sin_resuelto", "Completado, pero ningún intento quedó marcado como resuelto.", number)
+        elif scenario.meta.events_key == "attempts" and not solved:
+            add("sin_resuelto", "Completado, pero ninguna ejecución quedó marcada como resuelta.", number)
     else:
         if solved:
             add("resuelto_sin_completar", "Hay un intento resuelto, pero el escenario no figura "
@@ -98,7 +95,7 @@ def _check_scenario(run, number, scenario, add):
     if scenario.completed and scenario.timed_out:
         add("agotado_y_completado", "Figura a la vez como completado y con el tiempo agotado.", number)
 
-    stamps = [parse_utc(e.get("timestamp")) for e in (*events, *scenario.tries)]
+    stamps = [parse_utc(e.get("timestamp")) for e in events]
     if scenario.started_at:
         early = sum(1 for t in stamps if t and t < scenario.started_at)
         if early:
@@ -123,6 +120,14 @@ def _check_scenario(run, number, scenario, add):
                                    f"entre startedUtc y endedUtc ({clock:.1f} s): el cronómetro contó tiempo "
                                    "que no pasó.", number)
 
+    # Una ejecución que dura más que el escenario entero: el cronómetro o la duración traen otra fase
+    if total:
+        longer = [d for d in (as_float(e.get("durationSeconds")) for e in events) if d is not None and d > total]
+        if longer:
+            add("duracion_mayor", f"{len(longer)} evento(s) con durationSeconds mayor que totalSeconds "
+                                  f"({max(longer):.2f} s frente a {total:.2f} s): hay que comprobar qué mide cada "
+                                  "cronómetro antes de usar el tiempo.", number)
+
     _check_counters(scenario, number, events, add)
     _check_doubles(scenario, number, add)
 
@@ -135,7 +140,7 @@ def _fingerprint(event):
 def _check_doubles(scenario, number, add):
     """Dos eventos idénticos casi a la vez. No se quitan del conteo: el documento (8.3) pide
     verificar los duplicados técnicos con la aplicación antes de descartarlos."""
-    for kind, events in (("evento(s)", scenario.events), ("prueba(s)", scenario.tries)):
+    for kind, events in (("evento(s)", scenario.events),):
         doubles, previous = 0, None
         for event in events:
             moment = parse_utc(event.get("timestamp"))
@@ -150,55 +155,30 @@ def _check_doubles(scenario, number, add):
 
 
 def _check_counters(scenario, number, events, add):
+    """Lo contado en la lista frente al contador de la aplicación (sección 8.4).
+
+    En el escenario 3, solved = 0 y failedAttempts tienen significados distintos: no se comparan.
+    """
     def mismatch(key, counted, what):
         stored = as_int(scenario.raw.get(key))
         if stored is not None and stored != counted:
-            add("contador", f"{key} vale {stored}, pero en la lista hay {counted} {what}.", number)
+            add("contador", f"{key} vale {stored}, pero en la lista hay {counted} {what}. Se conservan los dos "
+                            "valores.", number)
 
-    if number == 2:
-        empty = sum(1 for e in scenario.tries if isinstance(e.get("selection"), list) and not e["selection"])
-        if empty:
-            add("prueba_vacia", f"{empty} prueba(s) con nada marcado: el juego las cuenta en failedAttempts, pero "
-                                "no son una decisión. Puede ser una doble pulsación de Probar.", number)
+    if number == 1:
+        failed = sum(1 for e in events if e.get("solved") in (0, False, "0", "false", "False"))
+        mismatch("failedAttempts", failed, "ejecución(es) con solved = 0")
+    elif number == 2:
         wrong = sum(1 for e in events if is_selected(e) and not as_flag(e.get("correct")))
         mismatch("wrongSelections", wrong, "selección(es) incorrecta(s)")
-        if scenario.has_tries:
-            failed = sum(1 for e in scenario.tries if not as_flag(e.get("solved")))
-            mismatch("failedAttempts", failed, "prueba(s) sin resolver")
     elif number == 4:
         wrong = sum(1 for e in events if not as_flag(e.get("correct")))
         mismatch("wrongPlacements", wrong, "colocación(es) incorrecta(s)")
-    else:
-        failed = scenario.counter("failedAttempts")
-        if failed is not None and failed > len(events):
-            add("contador", f"failedAttempts vale {failed}, pero solo hay {len(events)} intento(s).", number)
-
-    if scenario.meta.events_key == "attempts":
-        # Un intento que resuelve con una secuencia lejos de la solución: soluciones mal cargadas
-        partial = sum(1 for e in events if as_flag(e.get("solved")) and (solution_percent(e) is not None)
-                      and solution_percent(e) < 100)
-        if partial:
-            add("solucion_parcial", f"{partial} intento(s) resuelto(s) con solutionPercent por debajo de 100: "
-                                    "cada dificultad tiene una sola solución, así que la sesión viene de un APK "
-                                    "anterior o el juego aceptó una secuencia que no es la solución.", number)
-
-    if number == 1:
-        # El visor y el panel calculan lo mismo; si no coinciden, la clave del panel está desfasada
-        differ = 0
-        for event in events:
-            visor, key = solution_percent(event), compare(event.get("sequence"), scenario.difficulty, scenario.level)
-            if visor is not None and key is not None and abs(visor - key["percent"]) > 1:
-                differ += 1
-        if differ:
-            add("clave_distinta", f"En {differ} intento(s), el solutionPercent del visor no coincide con la cuenta "
-                                  "del panel sobre la clave de soluciones. O el cálculo del visor falla (visto el "
-                                  "22/10/2026: trataba «Avanzar» como «Avanzar 2») o los niveles cambiaron y hay que "
-                                  "añadir su versión en codea2/solutions.py. E1S usa la cuenta del panel.", number)
 
     if number == 3:
         untyped = sum(1 for e in events if not str(e.get("itemType") or "").strip())
         if untyped:
-            add("sin_tipo", f"{untyped} intento(s) sin itemType: el programa corrió sin ficha de tipo.", number)
+            add("sin_tipo", f"{untyped} ejecución(es) sin itemType: esos pares quedan fuera de E3B.", number)
 
     # Soltar más de lo que se agarró no puede pasar: apunta a agarres atribuidos a otro escenario
     for grabbed_key, released_key in (("blocksGrabbed", "blocksReleased"), ("chipsGrabbed", "chipsReleased")):
@@ -233,30 +213,15 @@ def cross_checks(runs):
 
 
 def roster_checks(runs, students):
-    """Avisos que dependen de la lista de estudiantes. Devuelve {id de sesión: [avisos]}.
+    """pin_desconocido: el código no está en la lista de estudiantes. Devuelve {id: [avisos]}.
 
-    - pin_desconocido: el código no está en la lista (¿PIN mal tecleado en el visor?). Solo con
-      lista: antes de cargarla, todas las sesiones lo darían.
-    - pin_doble: el mismo código tiene dos sesiones con el mismo momento. Las excluidas no cuentan.
+    Solo con lista: antes de cargarla, todas las sesiones lo darían.
     """
     found = defaultdict(list)
-    by_moment = defaultdict(list)
     for run in runs:
-        code = run.sheet.get("participant", "")
+        code = run.person.get("participant", "")
         if students and code and code not in students:
             found[run.id].append(Issue("pin_desconocido", None, (
                 f"El código {code} no está en la lista de estudiantes. Si el PIN se tecleó mal en el visor, "
-                "corrígelo en la ficha; si es un estudiante nuevo, añádelo en Personas.")))
-        moment = ficha.value(run.sheet, "moment")
-        if code and moment and not run.excluded:
-            by_moment[(code, moment)].append(run)
-    for (code, moment), group in by_moment.items():
-        if len(group) < 2:
-            continue
-        for run in group:
-            others = ", ".join(o.file.name for o in group if o is not run)
-            found[run.id].append(Issue("pin_doble", None, (
-                f"El código {code} tiene otra sesión con momento {ficha.MOMENTS.get(moment, moment).lower()}: "
-                f"{others}. ¿El mismo estudiante dos veces o dos estudiantes con el mismo PIN? Corrige el "
-                "momento o el PIN en la ficha, o excluye la que sobre.")))
+                "corrígelo en la sesión; si es un estudiante nuevo, añádelo en Personas.")))
     return found

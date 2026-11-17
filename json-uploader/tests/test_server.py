@@ -30,6 +30,8 @@ logging.disable(logging.CRITICAL)
 # Sesiones con el formato anterior al 06/10/2026: uploads/ sigue lleno de ellas
 SAMPLES = Path(__file__).resolve().parent / "fixtures"
 CURRENT = Path(__file__).resolve().parents[2] / "JSON Samples"
+# Los siete registros con que se escribió el documento de métricas del 19/10/2026
+DOCUMENT = Path(__file__).resolve().parents[2] / "uploads"
 VISOR = {"X-API-Key": "clave-visor"}
 BROWSER = {"Accept": "text/html"}
 
@@ -151,7 +153,7 @@ class ReadingTest(ServerCase):
         self.assertEqual(status, {"0101_5.json": "ok", "roto.json": "invalid", "vacio.json": "invalid",
                                   "otra_cosa.json": "not_run", "viejo.csv": "other"})
         self.login()
-        for path in ("/?dif=1", "/exploracion", "/sesiones", "/escenarios", "/datos", "/archivos"):
+        for path in ("/?dif=1", "/sesiones", "/datos", "/archivos"):
             self.assertEqual(self.status(path), 200, path)
 
     def test_session_with_missing_pieces_still_renders(self):
@@ -162,8 +164,7 @@ class ReadingTest(ServerCase):
         data["endedUtc"] = ""
         self.put("0101_5.json", json.dumps(data).encode())
         self.login()
-        for path in ("/?dif=1", "/exploracion", "/sesiones", "/sesiones/0101_5", "/escenarios", "/datos",
-                     "/exportar/todo.xlsx"):
+        for path in ("/?dif=1", "/sesiones", "/sesiones/0101_5", "/datos", "/exportar/todo.xlsx"):
             self.assertEqual(self.status(path), 200, path)
         codes = {issue.code for issue in server.dataset.get("0101_5").issues}
         self.assertTrue({"sin_cierre", "sin_registro", "sin_completar"} <= codes, codes)
@@ -216,30 +217,38 @@ class PanelTest(ServerCase):
 
     def test_every_page_and_download_works(self):
         self.login()
-        pages = ["/?dif=1", "/exploracion", "/sesiones", "/sesiones/0101_5", "/escenarios", "/datos", "/archivos", "/archivos/0101_5.json",
+        pages = ["/?dif=1", "/sesiones", "/sesiones/0101_5", "/datos", "/archivos", "/archivos/0101_5.json",
                  "/exportar/todo.xlsx", "/exportar/todo-csv.zip", "/exportar/originales.zip",
                  "/?dif=1&desde=2026-09-30&hasta=2026-09-30&pin=01*"]
         pages += [f"/exportar/{t.name}.{fmt}" for t in server.tables.build_tables([]) for fmt in ("csv", "json", "xlsx")]
         for path in pages:
             self.assertEqual(self.status(path), 200, path)
         for path in ("/sesiones/no_existe", "/exportar/no_existe.csv", "/exportar/sesiones.pdf",
-                     "/archivos/.codea2-panel.json"):
+                     "/archivos/.codea2-panel.json", "/exploracion", "/escenarios"):
             self.assertEqual(self.status(path), 404, path)
 
     def test_excluded_session_leaves_the_analysis(self):
         self.login()
         token = self.csrf()
-        response = self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "1", "note": "prueba interna"})
+        response = self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "1", "grade": "8,5"})
         self.assertEqual(response.status_code, 302)
 
         self.assertEqual([r["file"] for r in self.rows("sesiones")], ["0101_5.json"])
-        self.assertEqual({r["file"] for r in self.rows("intentos")}, {"0101_5.json"})
-        with_excluded = {r["file"]: (r["excluded"], r["note"]) for r in self.rows("sesiones", "?excluidas=1")}
-        self.assertEqual(with_excluded, {"0101_5.json": ("0", ""), "0102_6.json": ("1", "prueba interna")})
+        self.assertEqual({r["file"] for r in self.rows("analisis")}, {"0101_5.json"})
+        with_excluded = {r["file"]: (r["excluded"], r["grade"]) for r in self.rows("sesiones", "?excluidas=1")}
+        self.assertEqual(with_excluded, {"0101_5.json": ("0", ""), "0102_6.json": ("1", "8.5")})
 
-        # La nota sigue ahí al volver a incluirla
+        # La calificación sigue ahí al volver a incluirla
         self.client.post("/sesiones/0102_6/estado", data={"csrf": token, "excluded": "0"})
-        self.assertEqual([(r["excluded"], r["note"]) for r in self.rows("sesiones")], [("0", ""), ("0", "prueba interna")])
+        self.assertEqual([(r["excluded"], r["grade"]) for r in self.rows("sesiones")], [("0", ""), ("0", "8.5")])
+
+    def test_grade(self):
+        self.login()
+        token = self.csrf()
+        for text, stored in (("100", "100"), ("7,25", "7.25"), ("abc", "7.25"), ("101", "7.25"), ("", "")):
+            self.client.post("/sesiones/0101_5/estado", data={"csrf": token, "grade": text})
+            self.assertEqual(server.dataset.get("0101_5").grade, stored, text)
+        self.assertNotIn("note", self.rows("sesiones")[0])
 
     def test_changes_need_the_form_token(self):
         self.login()
@@ -267,26 +276,31 @@ class TablesTest(ServerCase):
         first, second = self.rows("sesiones")
         self.assertEqual((first["file"], first["pin"], first["sessionId"], first["difficulty"]), ("0101_5.json", "0101", "5", "1"))
         self.assertEqual((first["startedLocal"], first["date"]), ("2026-09-30 10:15:47", "2026-09-30"))
-        self.assertEqual((first["sessionSeconds"], first["completedAll"]), ("300.588", "1"))
-        self.assertEqual((first["e1_attempts"], first["e1_totalSeconds"], first["e1_thinkSeconds"]), ("1", "32.946", "28.703"))
-        self.assertEqual((first["e2_wrongSelections"], first["e2_deselections"]), ("2", "2"))
-        self.assertEqual((second["e3_attempts"], second["e4_wrongPlacements"]), ("2", "4"))
+        self.assertEqual((first["participant"], first["scenariosCompleted"], first["grade"]), ("0101", "4", ""))
 
-    def test_event_tables_have_one_row_per_event(self):
-        counts = {name: len(self.rows(name)) for name in ("escenarios", "intentos", "bloques", "selecciones", "colocaciones")}
-        self.assertEqual(counts, {"escenarios": 8, "intentos": 6, "bloques": 32, "selecciones": 10, "colocaciones": 15})
-        attempt = self.rows("intentos")[1]
-        self.assertEqual((attempt["scenario"], attempt["sequence"], attempt["repetitions"], attempt["itemType"], attempt["solved"]),
-                         ("3", "Recoger > Girar al destino > Soltar > Volver", "7", "Caja", "0"))
+    def test_one_row_per_session_and_scenario_and_per_event(self):
+        self.assertEqual(len(self.rows("analisis")), 8)
+        events = self.rows("eventos")
+        # 6 ejecuciones, 10 selecciones (2 deselecciones, que no cuentan) y 15 colocaciones
+        self.assertEqual(len(events), 31)
+        self.assertEqual(sum(r["counted"] == "1" for r in events), 29)
+        attempt = [r for r in events if r["scenario"] == "3"][0]
+        self.assertEqual((attempt["sequence"], attempt["repetitions"], attempt["itemType"], attempt["result"]),
+                         ("Recoger > Girar al destino > Soltar > Volver", "7", "Caja", "0"))
         # Lo que no aplica queda vacío, no a cero
-        self.assertEqual(self.rows("intentos")[0]["repetitions"], "")
-        self.assertEqual(self.rows("escenarios")[1]["failedAttempts"], "")
+        self.assertEqual([r for r in events if r["scenario"] == "1"][0]["repetitions"], "")
+        units = {(r["file"], r["scenario"], r["unit"]): r for r in self.rows("unidades")}
+        cooling = units[("0101_5.json", "2", "enfriamiento")]
+        self.assertEqual((cooling["N"], cooling["F"], cooling["firstCorrect"]), ("3", "2", "0"))
 
-    def test_timeline_is_in_order(self):
-        events = [r for r in self.rows("eventos") if r["file"] == "0101_5.json"]
-        self.assertEqual((events[0]["event"], events[-1]["event"]), ("inicio_sesion", "fin_sesion"))
-        seconds = [float(r["secondsFromSessionStart"]) for r in events]
-        self.assertEqual(seconds, sorted(seconds))
+    def test_summary_table(self):
+        rows = {(r["scenario"], r["code"], r["indicator"]): r for r in self.rows("resumen")}
+        pg = rows[("1", "MC1", "Porcentaje de finalización (PG)")]
+        self.assertEqual((pg["value"], pg["numerator"], pg["denominator"]), ("100", "2", "2"))
+        pf = rows[("2", "E2B", "PF · global ΣF/ΣN")]
+        self.assertEqual((pf["value"], pf["numerator"], pf["denominator"]), ("25", "2", "8"))
+        self.assertEqual(rows[("2", "E2B", "PF · promedio de los individuales")]["value"], "20")
+        self.assertEqual(rows[("3", "E3A", "K · mediana")]["value"], "2")
 
     def test_filters_scope_the_downloads(self):
         self.assertEqual(len(self.rows("sesiones", "?dif=2")), 0)
@@ -297,12 +311,14 @@ class TablesTest(ServerCase):
 
     def test_workbook_keeps_types(self):
         book = load_workbook(io.BytesIO(self.client.get("/exportar/todo.xlsx").data))
-        self.assertEqual(book.sheetnames, ["analisis", "pilares", "sesiones", "escenarios", "intentos", "bloques",
-                                           "selecciones", "pruebas", "colocaciones", "eventos", "avisos", "diccionario"])
-        sheet = book["sesiones"]
+        self.assertEqual(book.sheetnames, ["analisis", "resumen", "sesiones", "eventos", "unidades", "avisos",
+                                           "diccionario"])
+        sheet = book["analisis"]
         row = dict(zip([c.value for c in sheet[1]], sheet[2]))
         self.assertEqual((row["pin"].value, row["pin"].data_type), ("0101", "s"))
-        self.assertEqual((row["sessionId"].value, row["e1_totalSeconds"].value), (5, 32.946))
+        self.assertEqual((row["sessionId"].value, row["seconds"].value), (5, 32.946))
+        sheet = book["sesiones"]
+        row = dict(zip([c.value for c in sheet[1]], sheet[2]))
         self.assertEqual(row["startedLocal"].value.isoformat(), "2026-09-30T10:15:47")
 
     def test_text_from_the_json_cannot_become_html_or_formulas(self):
@@ -312,32 +328,21 @@ class TablesTest(ServerCase):
         data["escenario2"]["selections"][1]["option"] = "<script>alert(1)</script>"
         self.put("hostil.json", json.dumps(data).encode())
 
-        for path in ("/?dif=1", "/exploracion", "/sesiones", "/sesiones/hostil", "/escenarios", "/datos"):
+        for path in ("/?dif=1", "/sesiones", "/sesiones/hostil", "/datos"):
             page = self.client.get(path, headers=BROWSER).get_data(as_text=True)
             self.assertNotIn("<script>alert", page, path)
             self.assertNotIn("<b>pin</b>", page, path)
-        self.assertIn("'=HYPERLINK(\"http://malo\")", [r["option"] for r in self.rows("selecciones")])
-        book = load_workbook(io.BytesIO(self.client.get("/exportar/selecciones.xlsx").data))
-        formulas = [c for row in book["selecciones"].iter_rows() for c in row if c.data_type == "f"]
+        self.assertIn("'=HYPERLINK(\"http://malo\")", [r["option"] for r in self.rows("eventos")])
+        book = load_workbook(io.BytesIO(self.client.get("/exportar/eventos.xlsx").data))
+        formulas = [c for row in book["eventos"].iter_rows() for c in row if c.data_type == "f"]
         self.assertEqual(formulas, [])
-
-    def test_fields_this_server_does_not_know_are_still_exported(self):
-        data = json.loads(sample("0101_1.json"))
-        data["appVersion"] = "1.4.0"
-        data["escenario3"]["repetitionPresses"] = 14
-        data["escenario1"]["attempts"][0]["hintsShown"] = 2
-        self.put("0101_5.json", json.dumps(data).encode())
-        self.assertEqual(self.rows("sesiones")[0]["appVersion"], "1.4.0")
-        self.assertEqual(self.rows("escenarios")[2]["repetitionPresses"], "14")
-        self.assertEqual(self.rows("intentos")[0]["hintsShown"], "2")
 
     def test_zips(self):
         tables = zipfile.ZipFile(io.BytesIO(self.client.get("/exportar/todo-csv.zip").data))
-        self.assertIn("codea2_sesiones.csv", tables.namelist())
+        self.assertIn("codea2_analisis.csv", tables.namelist())
         originals = zipfile.ZipFile(io.BytesIO(self.client.get("/exportar/originales.zip").data))
         self.assertEqual(sorted(originals.namelist()), ["0101_5.json", "0102_6.json"])
         self.assertEqual(originals.read("0101_5.json"), sample("0101_1.json"))
-
 
 
 class CurrentFormatTest(ServerCase):
@@ -359,21 +364,17 @@ class CurrentFormatTest(ServerCase):
     def test_tables(self):
         first = self.rows("sesiones")[0]
         self.assertEqual((first["file"], first["deviceId"], first["totalSeconds"]), ("0101_5_00000.json", "00000", "300.588"))
-        self.assertEqual((first["e1_blocksConnected"], first["e1_blockResets"], first["e1_errorInvalidUse"]), ("8", "0", "0"))
-        # Lo que este formato ya no trae queda vacío; lo que se quitó por repetir una lista, se cuenta
-        self.assertEqual((first["e1_blocksReleased"], first["e4_chipsReleased"]), ("", ""))
-        self.assertEqual((first["e2_wrongSelections"], first["e4_wrongPlacements"]), ("2", "3"))
-
-        selection = self.rows("selecciones")[0]
-        self.assertEqual((selection["selected"], selection["correct"], selection["durationSeconds"]), ("1", "0", "33.848"))
-        self.assertEqual(self.rows("colocaciones")[0]["durationSeconds"], "18.83")
-        attempt = self.rows("intentos")[0]
-        self.assertEqual((attempt["solved"], attempt["attemptDifficulty"]), ("1", ""))
-        self.assertNotIn("deseleccion", {r["event"] for r in self.rows("eventos")})
+        rows = {(r["file"], r["scenario"]): r for r in self.rows("analisis")}
+        e1, e2 = rows[("0101_5_00000.json", "1")], rows[("0101_5_00000.json", "2")]
+        # El comando inválido del escenario 1 llega como errorInvalidUse; lo que no viene queda vacío
+        self.assertEqual((e1["errorInvalidUse"], e1["errorIncompleteSequence"], e1["errorCollisionBot"]), ("0", "", "0"))
+        # wrongSelections ya no viene: F se cuenta de la lista y no hay contraste posible
+        self.assertEqual((e2["F"], e2["wrongSelections"], e2["controlMatches"]), ("2", "", ""))
+        selection = [r for r in self.rows("eventos") if r["scenario"] == "2"][0]
+        self.assertEqual((selection["selected"], selection["result"], selection["durationSeconds"]), ("1", "0", "33.848"))
 
     def test_pages_render(self):
-        for path in ("/?dif=1", "/exploracion", "/sesiones", "/sesiones/0101_5_00000", "/escenarios", "/datos",
-                     "/exportar/todo.xlsx"):
+        for path in ("/?dif=1", "/sesiones", "/sesiones/0101_5_00000", "/datos", "/exportar/todo.xlsx"):
             self.assertEqual(self.status(path), 200, path)
 
     def test_both_formats_live_together(self):
@@ -382,7 +383,7 @@ class CurrentFormatTest(ServerCase):
         self.assertEqual(len(self.rows("sesiones")), 2)
         self.assertEqual(len(self.rows("sesiones", "?excluidas=1")), 3)
         self.assertEqual(self.status("/sesiones/0103_4"), 200)
-        for path in ("/?dif=1", "/exploracion", "/escenarios", "/datos"):
+        for path in ("/?dif=1", "/datos"):
             self.assertEqual(self.status(path), 200, path)
 
     def test_name_must_carry_the_device(self):
@@ -392,8 +393,104 @@ class CurrentFormatTest(ServerCase):
 
 
 
-class MetricsTest(ServerCase):
-    """Las métricas del documento del 19/10/2026, con sus propios ejemplos de cálculo."""
+class DocumentExamplesTest(ServerCase):
+    """Los ejemplos de cálculo del documento del 19/10/2026, con los mismos siete registros."""
+
+    def setUp(self):
+        super().setUp()
+        for path in DOCUMENT.glob("*.json"):
+            self.put(path.name, path.read_bytes())
+        self.login()
+
+    def analysis(self, query=""):
+        return {(r["file"], r["scenario"]): r for r in self.rows("analisis", query)}
+
+    def test_mc1_and_mc2(self):
+        rows = self.analysis()
+        e2 = rows[("0101_5.json", "2")]
+        # MC2: 63,04 s, unos 1,05 min
+        self.assertEqual((e2["G"], e2["seconds"], e2["minutes"]), ("1", "63.045", "1.051"))
+
+    def test_e1(self):
+        e1 = self.analysis()[("0105_5.json", "1")]
+        # E1A: cinco ejecuciones con éxito al final · E1B: 4 de 5, 80 % · E1C: 1 colisión, 0 y 8
+        self.assertEqual((e1["N"], e1["K"], e1["F"], e1["PF"], e1["failedAttempts"], e1["controlMatches"]),
+                         ("5", "5", "4", "80", "4", "1"))
+        self.assertEqual((e1["errorCollisionBot"], e1["errorIncompleteSequence"], e1["errorInvalidCommand"]),
+                         ("1", "0", "8"))
+
+    def test_e2(self):
+        e2 = self.analysis()[("0101_5.json", "2")]
+        # 7 eventos, 2 deselecciones: 5 decisiones, 2 incorrectas (40 %); primer acierto 2 de 3
+        self.assertEqual((e2["N"], e2["F"], e2["PF"], e2["wrongSelections"], e2["controlMatches"]),
+                         ("5", "2", "40", "2", "1"))
+        self.assertEqual((e2["A"], e2["M"], e2["P1"]), ("2", "3", "66.7"))
+        self.assertEqual(sum(1 for r in self.rows("eventos") if r["file"] == "0101_5.json" and r["scenario"] == "2"), 7)
+
+    def test_e3(self):
+        rows = self.analysis()
+        e3 = rows[("0101_5.json", "3")]
+        # De 7 repeticiones con Caja a 3 con Barril: un par evaluable y un cambio
+        self.assertEqual((e3["N"], e3["K"], e3["unsolved"], e3["C"], e3["pairsEvaluable"], e3["pairsExcluded"]),
+                         ("2", "2", "1", "1", "1", "0"))
+        # Sin tasa de fallos: failedAttempts 0 convive con una ejecución sin resolución
+        self.assertEqual((e3["F"], e3["PF"], e3["failedAttempts"], e3["controlMatches"]), ("", "", "0", ""))
+        # Con itemType vacío no hay pares evaluables: C queda sin dato
+        zero = rows[("0000_3.json", "3")]
+        self.assertEqual((zero["C"], zero["pairsEvaluable"], zero["pairsExcluded"]), ("", "0", "2"))
+
+    def test_e4(self):
+        e4 = self.analysis()[("0101_5.json", "4")]
+        # 7 colocaciones y 17 agarres: N = 7 · 3 de 7, 42,9 % · primer acierto 2 de 4, 50 %
+        self.assertEqual((e4["N"], e4["chipsGrabbed"], e4["F"], e4["PF"], e4["wrongPlacements"]),
+                         ("7", "17", "3", "42.9", "3"))
+        self.assertEqual((e4["A"], e4["M"], e4["P1"]), ("2", "4", "50"))
+
+    def test_counters_agree_except_in_e3(self):
+        # Sección 8.4: E1, E2 y E4 coinciden con sus contadores en los siete registros
+        rows = self.rows("analisis")
+        self.assertEqual({(r["scenario"], r["controlMatches"]) for r in rows}, {("1", "1"), ("2", "1"), ("3", ""), ("4", "1")})
+        self.assertNotIn("contador", {i.code for r in server.dataset.runs() for i in r.issues})
+        # En E3 las ejecuciones con solved = 0 difieren de failedAttempts en los siete
+        self.assertTrue(all(r["unsolved"] != r["failedAttempts"] for r in rows if r["scenario"] == "3"))
+
+    def test_time_checks_of_section_8_5(self):
+        codes = {(r.id, i.scenario, i.code) for r in server.dataset.runs() for i in r.issues}
+        # Un evento de E3 unos 0,022 s antes del inicio y uno de E4 1,77 s antes
+        self.assertIn(("0102_6", 3, "evento_antes"), codes)
+        self.assertIn(("0000_3", 4, "evento_antes"), codes)
+        # durationSeconds de 56,51 s con totalSeconds de 29,61 s
+        self.assertIn(("0102_6", 3, "duracion_mayor"), codes)
+        # Un E2 con 139,92 s de reloj y 116,64 s de cronómetro: pausa, el tiempo sigue valiendo
+        self.assertIn(("0103_4", 2, "pausa"), codes)
+        rows = self.analysis()
+        self.assertEqual(rows[("0103_4.json", "2")]["seconds"], "116.645")
+        e3 = rows[("0102_6.json", "3")]
+        self.assertEqual((e3["seconds"], e3["recordedSeconds"]), ("", "29.611"))
+        self.assertIn("un evento dura más que el escenario", e3["time_excluded"])
+
+    def test_group_summary(self):
+        rows = {(r["scenario"], r["indicator"]): r for r in self.rows("resumen")}
+        self.assertEqual(rows[("1", "Porcentaje de finalización (PG)")]["value"], "100")
+        # K de E1: 1, 1, 1, 1, 2, 5, 2 → mediana 1, promedio de los disponibles 13/7
+        self.assertEqual((rows[("1", "K · mediana")]["value"], rows[("1", "K · promedio de los disponibles")]["value"]),
+                         ("1", "1.857"))
+        self.assertEqual(rows[("1", "K · máximo")]["value"], "5")
+
+    def test_metrics_page(self):
+        response = self.client.get("/", headers=BROWSER)
+        self.assertEqual((response.status_code, response.headers["Location"]), (302, "/?dif=1"))
+        page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
+        for code in ("MC1", "MC2", "E1A", "E1B", "E1C", "E2A", "E2B", "E2C", "E3A", "E3B", "E3C", "E4A", "E4B", "E4C"):
+            self.assertIn(f">{code}<", page)
+        # Los perfiles de los pilares y las métricas fuera del documento ya no tienen tarjeta
+        for gone in (">E1P<", ">E2P<", ">E1S<", ">E1I<", "Ficha"):
+            self.assertNotIn(gone, page)
+        self.assertEqual(self.status("/sesiones/0105_5"), 200)
+
+
+class CurrentMetricsTest(ServerCase):
+    """Las mismas métricas con el formato actual y lo que no se puede calcular."""
 
     def setUp(self):
         super().setUp()
@@ -405,34 +502,23 @@ class MetricsTest(ServerCase):
     def analysis(self, query=""):
         return {(r["file"], r["scenario"]): r for r in self.rows("analisis", query)}
 
-    def post_sheet(self, run_id, **fields):
+    def post_state(self, run_id, **fields):
         return self.client.post(f"/sesiones/{run_id}/estado", data={"csrf": self.csrf(), **fields})
 
-    def test_home_asks_for_one_difficulty(self):
-        response = self.client.get("/", headers=BROWSER)
-        self.assertEqual((response.status_code, response.headers["Location"]), (302, "/?dif=1"))
-        page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
-        for code in ("MC1", "MC2", "E1A", "E1B", "E1C", "E1P", "E2A", "E2B", "E2C", "E2P", "E3A", "E3B", "E3C", "E3P",
-                     "E4A", "E4B", "E4C", "E4P"):
-            self.assertIn(f">{code}<", page)
+    def current(self):
+        return json.loads((CURRENT / "0101_5_00000.json").read_text(encoding="utf-8-sig"))
 
     def test_each_scenario(self):
         rows = self.analysis()
         e1, e2 = rows[("0101_5_00000.json", "1")], rows[("0101_5_00000.json", "2")]
         e3, e4 = rows[("0101_5_00000.json", "3")], rows[("0101_5_00000.json", "4")]
-        self.assertEqual((e1["G"], e1["N"], e1["K"], e1["F"], e1["errorPct"]), ("1", "1", "1", "0", "0"))
-        # 5 selecciones, 2 incorrectas; la primera de enfriamiento falla y las otras dos aciertan
-        self.assertEqual((e2["N"], e2["F"], e2["errorPct"]), ("5", "2", "40"))
-        self.assertEqual((e2["firstCorrect"], e2["firstObserved"], e2["firstPct"]), ("2", "3", "66.667"))
-        # Dos ejecuciones: de 7 con Caja a 3 con Barril es un cambio del plan, no un fallo
-        self.assertEqual((e3["N"], e3["K"], e3["unsolved"], e3["F"], e3["errorPct"]), ("2", "2", "1", "", ""))
-        self.assertEqual((e3["planChanges"], e3["pairsEvaluable"], e3["pairsExcluded"]), ("1", "1", "0"))
-        self.assertEqual((e4["N"], e4["F"], e4["errorPct"]), ("7", "3", "42.857"))
-        self.assertEqual((e4["firstCorrect"], e4["firstObserved"], e4["firstPct"]), ("2", "4", "50"))
-        self.assertEqual((e1["totalSeconds"], e1["time_excluded"]), ("32.946", ""))
+        self.assertEqual((e1["G"], e1["N"], e1["K"], e1["F"], e1["PF"], e1["seconds"]), ("1", "1", "1", "0", "0", "32.946"))
+        self.assertEqual((e2["N"], e2["F"], e2["PF"], e2["A"], e2["M"], e2["P1"]), ("5", "2", "40", "2", "3", "66.7"))
+        self.assertEqual((e3["N"], e3["K"], e3["unsolved"], e3["C"]), ("2", "2", "1", "1"))
+        self.assertEqual((e4["N"], e4["F"], e4["PF"], e4["A"], e4["M"]), ("7", "3", "42.9", "2", "4"))
 
     def test_what_cannot_be_measured_stays_empty(self):
-        data = json.loads((CURRENT / "0101_5_00000.json").read_text(encoding="utf-8-sig"))
+        data = self.current()
         data["endedUtc"] = ""
         data["escenario3"].update(completed=False, endedUtc="")
         data["escenario3"]["attempts"] = [dict(a, solved=False, itemType="") for a in data["escenario3"]["attempts"]]
@@ -441,20 +527,13 @@ class MetricsTest(ServerCase):
         self.put("0109_9_00000.json", json.dumps(dict(data, pin="0109", sessionId=9)).encode())
         rows = self.analysis()
         e3, e4 = rows[("0109_9_00000.json", "3")], rows[("0109_9_00000.json", "4")]
-        self.assertEqual((e3["G"], e3["G_excluded"], e3["K"], e3["totalSeconds"]), ("", "sin cierre confirmado", "", ""))
-        self.assertEqual((e3["planChanges"], e3["pairsEvaluable"], e3["pairsExcluded"]), ("", "0", "1"))
-        self.assertEqual((e4["G"], e4["G_excluded"], e4["N"]), ("", "no iniciado", ""))
-
-        # El motivo de cierre de la ficha decide si lo no terminado cuenta como no logrado
-        self.post_sheet("0109_9_00000", closure="tiempo")
-        self.assertEqual(self.analysis()[("0109_9_00000.json", "3")]["G"], "0")
-        self.post_sheet("0109_9_00000", closure="tecnica")
-        self.assertEqual(self.analysis()[("0109_9_00000.json", "3")]["G_excluded"], "interrupción técnica")
+        self.assertEqual((e3["G"], e3["G_excluded"], e3["K"], e3["seconds"]), ("", "sin cierre confirmado", "", ""))
+        self.assertEqual((e3["C"], e3["pairsEvaluable"], e3["pairsExcluded"]), ("", "0", "1"))
+        self.assertEqual((e4["G"], e4["G_excluded"], e4["N"], e4["PF"]), ("", "no iniciado", "", ""))
         self.assertEqual(self.status("/?dif=1"), 200)
 
     def test_room_that_runs_out_of_time_is_a_final_result(self):
-        # Desde el 12/10/2026 cada sala tiene 5 minutos: al agotarlos se pasa a la siguiente
-        data = json.loads((CURRENT / "0101_5_00000.json").read_text(encoding="utf-8-sig"))
+        data = self.current()
         data["escenario2"].update(completed=False, timedOut=True)
         data["endedUtc"] = ""
         self.put("0109_9_00000.json", json.dumps(dict(data, pin="0109", sessionId=9)).encode())
@@ -462,20 +541,49 @@ class MetricsTest(ServerCase):
         self.assertEqual((row["G"], row["timedOut"], row["G_excluded"], row["time_excluded"]),
                          ("0", "1", "", "tiempo agotado"))
         self.assertNotIn("sin_completar", {i.code for i in server.dataset.get("0109_9_00000").issues})
-        self.assertEqual({r["file"]: r["e2_timedOut"] for r in self.rows("sesiones")}["0109_9_00000.json"], "1")
         self.assertEqual(self.status("/sesiones/0109_9_00000"), 200)
 
+    def test_events_are_counted_in_timestamp_order(self):
+        # El JSON trae la colocación correcta antes, pero ocurrió después: el primer acierto es el de la hora
+        data = self.current()
+        placements = data["escenario4"]["placements"]
+        first = next(i for i, p in enumerate(placements) if p["socket"] == placements[0]["socket"] and p["correct"])
+        placements[0], placements[first] = placements[first], placements[0]
+        self.put("0101_5_00000.json", json.dumps(data).encode())
+        self.assertEqual(self.analysis()[("0101_5_00000.json", "4")]["A"], "2")
+        events = [r for r in self.rows("eventos") if r["scenario"] == "4"]
+        self.assertEqual(events[0]["index"], str(first + 1))
+
     def test_time_that_cannot_be_trusted_is_shown_but_left_out_of_mc2(self):
-        # Pulsó ejecutar antes de que el juego abriera el reto: totalSeconds se queda en unos segundos
-        data = json.loads((CURRENT / "0101_5_00000.json").read_text(encoding="utf-8-sig"))
+        data = self.current()
         data["escenario1"]["startedUtc"] = "2026-09-30T15:17:05.0000000Z"
         data["escenario1"]["totalSeconds"] = 2.118
         self.put("0109_9_00000.json", json.dumps(dict(data, pin="0109", sessionId=9)).encode())
         row = self.analysis()[("0109_9_00000.json", "1")]
-        self.assertEqual((row["totalSeconds"], row["recordedSeconds"]), ("", "2.118"))
-        self.assertEqual(row["time_excluded"], "sin validar: hay un evento anterior al inicio del reto")
+        self.assertEqual((row["seconds"], row["recordedSeconds"]), ("", "2.118"))
+        self.assertTrue(row["time_excluded"].startswith("sin validar: hay un evento anterior al inicio del escenario"))
         page = self.client.get("/sesiones/0109_9_00000", headers=BROWSER).get_data(as_text=True)
-        self.assertIn("fuera de MC2 (sin validar: hay un evento anterior al inicio del reto)", page)
+        self.assertIn("sin validar: hay un evento anterior al inicio del escenario", page)
+
+    def test_a_pause_does_not_invalidate_the_time(self):
+        data = json.loads(sample("0004_3_615DD.json").decode("utf-8-sig"))
+        data["escenario2"]["totalSeconds"] -= 30          # 30 s de pausa: el reloj va por delante
+        data["escenario3"]["totalSeconds"] += 30          # el cronómetro por delante del reloj
+        self.put("0004_3_615DD.json", json.dumps(data).encode())
+        codes = {(i.scenario, i.code) for i in server.dataset.get("0004_3_615DD").issues}
+        self.assertTrue({(2, "pausa"), (3, "tiempo_distinto")} <= codes, codes)
+        rows = self.analysis("?dif=2")
+        e2, e3 = rows[("0004_3_615DD.json", "2")], rows[("0004_3_615DD.json", "3")]
+        self.assertEqual((e2["seconds"], e2["time_excluded"]), ("34.931", ""))
+        self.assertEqual(e3["seconds"], "")
+        self.assertIn("totalSeconds supera al reloj", e3["time_excluded"])
+
+    def test_counter_that_disagrees_is_kept_and_flagged(self):
+        # 1242: dos ejecuciones con solved = 0 y failedAttempts = 1. Se conservan los dos valores
+        self.put("1242_19_615DD.json", sample("1242_19_615DD.json"))
+        row = self.analysis()[("1242_19_615DD.json", "1")]
+        self.assertEqual((row["F"], row["failedAttempts"], row["controlMatches"]), ("2", "1", "0"))
+        self.assertIn((1, "contador"), {(i.scenario, i.code) for i in server.dataset.get("1242_19_615DD").issues})
 
     def roster(self, supervisor="01", name="Mateo", students="Ana Pérez"):
         token = self.csrf()
@@ -483,61 +591,43 @@ class MetricsTest(ServerCase):
         return self.client.post("/personas/estudiantes", data={"csrf": token, "supervisor": supervisor,
                                                                "names": students})
 
-    def test_session_sheet(self):
+    def test_participant_and_supervisor_come_from_the_list(self):
         self.roster()                                         # Ana Pérez recibe el 0101, el PIN de la sesión
-        response = self.post_sheet("0101_5_00000", moment="final", help="verbal", closure="completada",
-                                   e2_patrones_1="1", e2_patrones_2="0", e2_decisiones_1="1", e2_decisiones_2="NO",
-                                   e2_decisiones_1_ev="«el agua enfría»", note="tranquilo")
-        self.assertEqual(response.status_code, 302)
+        self.post_state("0101_5_00000", grade="9")
         row = self.rows("sesiones")[0]
-        # Estudiante y supervisor salen del PIN y de la lista
-        self.assertEqual((row["participant"], row["pinCorrected"], row["supervisor"], row["supervisorName"],
-                          row["moment"], row["help"], row["closure"], row["note"]),
-                         ("0101", "0", "01", "Mateo", "final", "verbal", "completada", "tranquilo"))
-        self.assertNotIn("observer", row)
-        # El nombre del niño no sale en las descargas
-        for table in ("sesiones", "analisis", "pilares"):
-            self.assertNotIn("Ana Pérez", self.client.get(f"/exportar/{table}.csv").get_data(as_text=True))
-        # E2P: solo hay porcentaje con los dos criterios evaluados; un NO deja NC, no un cero
+        self.assertEqual((row["participant"], row["pinCorrected"], row["supervisor"], row["supervisorName"], row["grade"]),
+                         ("0101", "0", "01", "Mateo", "9"))
         e2 = self.analysis()[("0101_5_00000.json", "2")]
-        self.assertEqual((e2["participant"], e2["supervisorName"], e2["RP_C"], e2["RP_E"], e2["RP_P"]),
-                         ("0101", "Mateo", "1", "2", "50"))
-        self.assertEqual((e2["TD_C"], e2["TD_E"], e2["TD_P"], e2["PA_E"]), ("1", "1", "", ""))
-        self.assertEqual(self.analysis()[("0101_5_00000.json", "1")]["RP_P"], "")
-        pillars = {(r["scenario"], r["dimension"]): r for r in self.rows("pilares")}
-        self.assertEqual(set(pillars), {("2", "D"), ("2", "TD"), ("2", "PA"), ("2", "RP")})
-        self.assertEqual((pillars[("2", "TD")]["C1"], pillars[("2", "TD")]["C2"], pillars[("2", "TD")]["evidence1"],
-                          pillars[("2", "TD")]["supervisorName"]), ("1", "NO", "«el agua enfría»", "Mateo"))
+        self.assertEqual((e2["participant"], e2["supervisorName"], e2["grade"]), ("0101", "Mateo", "9"))
+        # El nombre del niño no sale en las descargas
+        for table in ("sesiones", "analisis", "eventos"):
+            self.assertNotIn("Ana Pérez", self.client.get(f"/exportar/{table}.csv").get_data(as_text=True))
         page = self.client.get("/sesiones/0101_5_00000", headers=BROWSER).get_data(as_text=True)
-        self.assertIn("E2P · RP</span>1 de 2 · 50 %", page)
         self.assertIn('value="Ana Pérez" readonly', page)
+        # Sin la sesión iniciada, el nombre no se enseña
+        self.client.post("/logout")
+        server.DASHBOARD_PUBLIC = True
+        try:
+            page = self.client.get("/sesiones/0101_5_00000", headers=BROWSER).get_data(as_text=True)
+            self.assertNotIn("Ana Pérez", page)
+        finally:
+            server.DASHBOARD_PUBLIC = False
 
-        # Tocar otra cosa no borra la ficha, y un valor inventado no se guarda
-        self.post_sheet("0101_5_00000", excluded="0", moment="nunca")
-        row = self.rows("sesiones")[0]
-        self.assertEqual((row["moment"], row["help"]), ("", "verbal"))
-        # Guardada con «Sin indicar», la ficha ya no vuelve a proponer un momento
-        page = self.client.get("/sesiones/0101_5_00000", headers=BROWSER).get_data(as_text=True)
-        self.assertNotIn('<option value="inicial" selected>', page)
-        self.assertNotIn('<option value="final" selected>', page)
-
-    def test_sheet_proposals_until_saved(self):
-        page = self.client.get("/sesiones/0101_5_00000", headers=BROWSER).get_data(as_text=True)
-        # Primera sesión del código: inicial. Y sin ayuda, completó la sesión
-        for option in ('<option value="inicial" selected>', '<option value="ninguna" selected>',
-                       '<option value="completada" selected>'):
-            self.assertIn(option, page)
-        # Lo propuesto no cuenta hasta que se guarda: el motivo de cierre decide MC1
-        self.assertEqual(self.rows("sesiones")[0]["closure"], "")
-        self.assertIn("Añadir el supervisor 01", page)
+    def test_unlisted_pin_takes_the_supervisor_of_its_block(self):
+        self.client.post("/personas/supervisores", data={"csrf": self.csrf(), "code": "01", "name": "Mateo"})
+        run = server.dataset.get("0102_6_00000")
+        self.assertEqual((run.person["listed"], run.person["supervisor"], run.person["supervisorName"]),
+                         (False, "01", "Mateo"))
+        page = self.client.get("/sesiones/0102_6_00000", headers=BROWSER).get_data(as_text=True)
+        self.assertIn("Añadir el 0102 a la lista", page)
 
     def test_pin_correction(self):
         self.roster(students="0107 Ana Pérez")
         # El visor mandó 0101; el estudiante era el 0107
         self.assertIn("pin_desconocido", {i.code for i in server.dataset.get("0101_5_00000").issues})
-        self.post_sheet("0101_5_00000", pinFix="0107")
+        self.post_state("0101_5_00000", pinFix="0107")
         run = server.dataset.get("0101_5_00000")
-        self.assertEqual((run.pin, run.sheet["participant"], run.sheet["participantName"]),
+        self.assertEqual((run.pin, run.person["participant"], run.person["participantName"]),
                          ("0101", "0107", "Ana Pérez"))
         self.assertNotIn("pin_desconocido", {i.code for i in run.issues})
         row = self.rows("sesiones")[0]
@@ -545,27 +635,11 @@ class MetricsTest(ServerCase):
         # El filtro por PIN encuentra la sesión por los dos
         self.assertEqual(len(self.rows("sesiones", "?pin=0107")), 1)
         self.assertEqual(len(self.rows("sesiones", "?pin=0101")), 1)
-        # Un PIN que no es de 4 cifras no se guarda
-        self.post_sheet("0101_5_00000", pinFix="12")
-        self.assertEqual(server.dataset.get("0101_5_00000").sheet["participant"], "0107")
-        self.post_sheet("0101_5_00000", pinFix="")
-        self.assertEqual(server.dataset.get("0101_5_00000").sheet["participant"], "0101")
-
-    def test_same_student_twice(self):
-        # Tres sesiones del mismo código: inicial, final y otra final de más
-        self.roster()
-        for name, start in (("0101_7_AAAAA.json", "2026-10-02"), ("0101_8_AAAAA.json", "2026-10-03")):
-            data = json.loads((CURRENT / "0101_5_00000.json").read_text(encoding="utf-8-sig"))
-            data.update(sessionId=int(name.split("_")[1]), deviceId="AAAAA",
-                        startedUtc=f"{start}T10:00:00.0000000Z", endedUtc=f"{start}T10:20:00.0000000Z")
-            self.put(name, json.dumps(data).encode())
-        runs = [r for r in server.dataset.runs() if r.sheet["participant"] == "0101"]
-        self.assertEqual([server.sheet.value(r.sheet, "moment") for r in runs], ["inicial", "final", "final"])
-        doubled = [r for r in runs if "pin_doble" in {i.code for i in r.issues}]
-        self.assertEqual(len(doubled), 2)
-        # Excluir la que sobra quita el aviso
-        self.post_sheet(doubled[-1].id, excluded="1")
-        self.assertFalse(any("pin_doble" in {i.code for i in r.issues} for r in server.dataset.runs()))
+        # Un PIN que no es de 4 cifras no se guarda; vacío vuelve al del visor
+        self.post_state("0101_5_00000", pinFix="12")
+        self.assertEqual(server.dataset.get("0101_5_00000").person["participant"], "0107")
+        self.post_state("0101_5_00000", pinFix="")
+        self.assertEqual(server.dataset.get("0101_5_00000").person["participant"], "0101")
 
     def test_people_lists(self):
         token = self.csrf()
@@ -602,9 +676,9 @@ class MetricsTest(ServerCase):
         # Un supervisor con estudiantes no se puede quitar
         self.client.post("/personas/supervisores/08/quitar", data={"csrf": token})
         self.assertIn("08", server.store.supervisors())
-        # Las listas conviven con las fichas en el mismo archivo y una escritura no borra la otra
-        self.post_sheet("0101_5_00000", moment="final")
-        self.assertEqual(server.store.state()["0101_5_00000.json"]["moment"], "final")
+        # Las listas conviven con el estado de las sesiones en el mismo archivo y una escritura no borra la otra
+        self.post_state("0101_5_00000", grade="7")
+        self.assertEqual(server.store.state()["0101_5_00000.json"]["grade"], "7")
         self.assertEqual(len(server.store.students()), 4)
         self.assertEqual(self.status("/personas"), 200)
         self.client.post("/logout", data={"csrf": token})
@@ -622,108 +696,21 @@ class MetricsTest(ServerCase):
         self.assertEqual({c: s["name"] for c, s in server.store.students().items()},
                          {"0105": "Ana Pérez", "0106": "Luis Torres"})
 
-    def test_telemetry_of_22_october(self):
-        # Pruebas del escenario 2, solutionPercent y remaining
-        self.put("0007_42_3F9A1.json", (CURRENT / "0007_42_3F9A1.json").read_bytes())
-        codes = {i.code for i in server.dataset.get("0007_42_3F9A1").issues}
-        self.assertFalse(codes & {"contador", "sin_resuelto", "solucion_parcial"}, codes)
-        rows = self.analysis("?dif=2")
-        e1, e2 = rows[("0007_42_3F9A1.json", "1")], rows[("0007_42_3F9A1.json", "2")]
-        e3 = rows[("0007_42_3F9A1.json", "3")]
-        self.assertEqual((e1["N"], e1["K"], e1["F"], e1["firstSolutionPercent"]), ("3", "3", "2", "18.182"))
-        # E1S: los dos intentos fallidos quedaron al 18 % y al 91 % de la solución
-        self.assertEqual((e1["failedSolutionPercent"], e1["bestFailedSolutionPercent"], e1["failedSolutionCount"]),
-                         ("54.545", "90.909", "2"))
-        self.assertIn(">E1S<", self.client.get("/?dif=2", headers=BROWSER).get_data(as_text=True))
-        # E1I: el 1.er intento (Girar Izquierda, Avanzar 2) tiene sus 2 instrucciones en orden y le faltan 9
-        self.assertEqual((e1["firstMissing"], e1["firstExtra"], e1["firstOrderPct"]), ("9", "0", "100"))
-        e1_attempts = [a for a in self.rows("intentos", "?dif=2") if a["scenario"] == "1"]
-        # El 2.º cambia el Avanzar 2 final por un Avanzar: falta uno, sobra otro, 10 de 10 en orden
-        self.assertEqual([(a["missing"], a["extra"], a["inOrder"], a["keyPercent"]) for a in e1_attempts],
-                         [("9", "0", "2", "18.182"), ("1", "1", "10", "90.909"), ("0", "0", "11", "100")])
-        self.assertIn(">E1I<", self.client.get("/?dif=2", headers=BROWSER).get_data(as_text=True))
-        self.assertEqual((e2["N"], e2["F"], e2["tries"], e2["failedTries"]), ("10", "2", "5", "2"))
-        self.assertEqual((e3["K"], e3["firstSolutionPercent"], e3["failedAttempts"]), ("3", "100", "1"))
-        tries = self.rows("pruebas", "?dif=2")
-        self.assertEqual([t["solved"] for t in tries], ["0", "1", "1", "0", "1"])
-        attempts = [a for a in self.rows("intentos", "?dif=2") if a["scenario"] == "3"]
-        self.assertEqual([(a["remaining"], a["loopSlack"]) for a in attempts], [("3", "0"), ("7", "0"), ("7", "0")])
-        self.assertIn("prueba", {e["event"] for e in self.rows("eventos", "?dif=2")})
-        for path in ("/?dif=2", "/escenarios?dif=2", "/sesiones/0007_42_3F9A1"):
-            self.assertEqual(self.status(path), 200, path)
-
-    def test_minus_one_is_not_a_zero(self):
-        data = json.loads((CURRENT / "0007_42_3F9A1.json").read_text(encoding="utf-8-sig"))
-        for attempt in data["escenario1"]["attempts"]:
-            attempt["solutionPercent"] = -1
-        data["escenario3"]["attempts"][0]["remaining"] = -1
-        self.put("0007_42_3F9A1.json", json.dumps(data).encode())
-        # El -1 del visor queda vacío; E1S no depende de él porque usa la cuenta del panel
-        e1_attempts = [a for a in self.rows("intentos", "?dif=2") if a["scenario"] == "1"]
-        self.assertEqual({a["solutionPercent"] for a in e1_attempts}, {""})
-        self.assertEqual(self.analysis("?dif=2")[("0007_42_3F9A1.json", "1")]["firstSolutionPercent"], "18.182")
-        attempts = [a for a in self.rows("intentos", "?dif=2") if a["scenario"] == "3"]
-        self.assertEqual((attempts[0]["remaining"], attempts[0]["loopSlack"]), ("", ""))
-
-    def test_test_sessions_of_22_october(self):
-        # Sesiones de prueba reales en básica con el APK del 22/10/2026
-        for name in ("0103_3_68793.json", "0601_1_7D44A.json"):
+    def test_sessions_of_october_and_november(self):
+        # Sesiones reales con los APK del 22/10 y el 09/11: se leen y se miden sin la clave de soluciones
+        for name in ("0103_3_68793.json", "0601_1_7D44A.json", "0004_3_615DD.json", "1242_19_615DD.json"):
             self.put(name, sample(name))
-        codes = {(i.scenario, i.code) for i in server.dataset.get("0103_3_68793").issues}
-        # El visor dio 62 y 88 donde la cuenta es 50 y 75; una prueba vacía; una colocación doble
-        self.assertTrue({(1, "clave_distinta"), (2, "prueba_vacia"), (4, "duplicado_tecnico")} <= codes, codes)
+        self.put("0007_42_3F9A1.json", (CURRENT / "0007_42_3F9A1.json").read_bytes())
         e1 = self.analysis("?dif=1")[("0103_3_68793.json", "1")]
-        self.assertEqual((e1["G"], e1["timedOut"], e1["K"], e1["bestFailedSolutionPercent"]), ("0", "1", "", "75"))
-        # 0601 pasó una hora en Setup: la duración es la de totalSeconds, con su aviso
+        self.assertEqual((e1["G"], e1["timedOut"], e1["K"]), ("0", "1", ""))
+        e1 = self.analysis("?dif=2")[("0007_42_3F9A1.json", "1")]
+        self.assertEqual((e1["N"], e1["K"], e1["F"], e1["PF"]), ("3", "3", "2", "66.7"))
+        self.assertIn(4, {i.scenario for i in server.dataset.get("0103_3_68793").issues if i.code == "duplicado_tecnico"})
         run = server.dataset.get("0601_1_7D44A")
         self.assertIn("visor_parado", {i.code for i in run.issues})
         self.assertAlmostEqual(run.seconds, 829.48, places=1)
-        for path in ("/?dif=1", "/escenarios?dif=1", "/sesiones/0103_3_68793", "/sesiones"):
+        for path in ("/?dif=1", "/?dif=2", "/sesiones/0103_3_68793", "/sesiones/0007_42_3F9A1", "/sesiones"):
             self.assertEqual(self.status(path), 200, path)
-
-    def test_levels_of_9_november(self):
-        # Pruebas reales con los niveles nuevos del escenario 1: la clave de 2026-11 cuadra con el visor
-        for name in ("0004_3_615DD.json", "1242_19_615DD.json"):
-            self.put(name, sample(name))
-        for run_id in ("0004_3_615DD", "1242_19_615DD"):
-            run = server.dataset.get(run_id)
-            self.assertEqual(run.scenarios[1].level, "2026-11")
-            self.assertNotIn("clave_distinta", {i.code for i in run.issues}, run_id)
-        e1 = self.analysis("?dif=2")[("0004_3_615DD.json", "1")]
-        self.assertEqual((e1["firstSolutionPercent"], e1["bestFailedSolutionPercent"]), ("54.545", "54.545"))
-        keyed = [a["keyPercent"] for a in self.rows("intentos", "?dif=1")
-                 if a["scenario"] == "1" and a["file"] == "1242_19_615DD.json"]
-        self.assertEqual(keyed, ["0", "25", "100"])
-        # El clic en Ejecutar antes de abrirse el reto se avisa y deja el tiempo fuera de MC2
-        self.assertIn("evento_antes", {i.code for i in server.dataset.get("1242_19_615DD").issues})
-        # Las sesiones de octubre siguen comparándose con su clave
-        self.put("0007_42_3F9A1.json", (CURRENT / "0007_42_3F9A1.json").read_bytes())
-        self.assertEqual(server.dataset.get("0007_42_3F9A1").scenarios[1].level, "2026-10")
-
-    def test_a_pause_does_not_invalidate_the_time(self):
-        data = json.loads(sample("0004_3_615DD.json").decode("utf-8-sig"))
-        data["escenario2"]["totalSeconds"] -= 30          # 30 s de pausa: el reloj va por delante
-        data["escenario3"]["totalSeconds"] += 30          # el cronómetro por delante del reloj
-        self.put("0004_3_615DD.json", json.dumps(data).encode())
-        codes = {(i.scenario, i.code) for i in server.dataset.get("0004_3_615DD").issues}
-        self.assertTrue({(2, "pausa"), (3, "tiempo_distinto")} <= codes, codes)
-        self.assertNotIn((2, "tiempo_distinto"), codes)
-        rows = self.analysis("?dif=2")
-        e2, e3 = rows[("0004_3_615DD.json", "2")], rows[("0004_3_615DD.json", "3")]
-        self.assertEqual((e2["totalSeconds"], e2["time_excluded"]), ("34.931", ""))
-        self.assertEqual(e3["totalSeconds"], "")
-        self.assertIn("totalSeconds supera al reloj", e3["time_excluded"])
-
-    def test_level_without_a_solved_attempt_goes_by_date(self):
-        from datetime import datetime, timezone
-        from codea2.solutions import level_for
-        failed = [{"sequence": ["Avanzar"], "solved": False}]
-        self.assertEqual(level_for(1, failed, datetime(2026, 10, 20, tzinfo=timezone.utc)), "2026-10")
-        self.assertEqual(level_for(1, failed, datetime(2026, 11, 9, 9, tzinfo=timezone.utc)), "2026-11")
-        # Un intento resuelto manda sobre la fecha
-        old = [{"sequence": ["Avanzar", "Girar Derecha", "Avanzar 2", "Girar Derecha", "Avanzar 2",
-                             "Girar Izquierda", "Avanzar", "Usar"], "solved": True}]
-        self.assertEqual(level_for(1, old, datetime(2026, 11, 20, tzinfo=timezone.utc)), "2026-10")
 
 
 if __name__ == "__main__":

@@ -210,7 +210,7 @@ class Store:
             # Sin respaldo no se rechaza la subida: lo que llega del visor es lo más reciente
             pass
 
-    # ── Estado del panel: sesiones excluidas, notas, fichas y las listas de personas ──
+    # ── Estado del panel: sesiones excluidas, calificaciones, PIN corregidos y listas de personas ──
 
     def _document(self):
         """El archivo de estado entero: {"sessions", "supervisors", "students"}."""

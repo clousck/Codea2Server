@@ -33,7 +33,7 @@
   <div class="card">
     <h3>Para tenerlo en cuenta</h3>
     <ul class="sub" style="margin: 10px 0 0; padding-left: 18px; display: grid; gap: 6px">
-      <li>La columna <code>file</code> es la clave: une cualquier tabla con <code>sesiones</code>.</li>
+      <li>La columna <code>file</code> es la clave: une cualquier tabla con <code>sesiones</code>; <code>analisis</code> tiene una fila por sesión y escenario.</li>
       <li><code>pin</code> es texto. En Excel abre el <strong>.xlsx</strong>: al abrir un CSV, Excel se come los ceros a la izquierda (0101 → 101).</li>
       <li>Los CSV van con coma, punto decimal y UTF-8. Las banderas son 0/1 y lo que no aplica queda vacío.</li>
       <li>Los tiempos van en segundos, redondeados a milésimas; las marcas <code>…Utc</code>, tal como las escribió el visor.</li>
@@ -43,14 +43,14 @@
       <p class="sub">Cualquier descarga admite autenticación básica: el usuario da igual y la contraseña es la del panel.</p>
 <pre class="raw">import io, requests, pandas as pd
 
-url = "{{ url_for('exportar', name='sesiones', fmt='csv', _external=true) }}"
+url = "{{ url_for('exportar', name='analisis', fmt='csv', _external=true) }}"
 r = requests.get(url, auth=("codea", "LA_CONTRASEÑA"))
-sesiones = pd.read_csv(io.BytesIO(r.content), dtype={"pin": str})</pre>
+analisis = pd.read_csv(io.BytesIO(r.content), dtype={"pin": str})</pre>
 <pre class="raw" style="margin-top: 8px">library(httr); library(readr)
 
-r <- GET("{{ url_for('exportar', name='sesiones', fmt='csv', _external=true) }}",
+r <- GET("{{ url_for('exportar', name='analisis', fmt='csv', _external=true) }}",
          authenticate("codea", "LA_CONTRASEÑA"))
-sesiones <- read_csv(content(r, "raw"), col_types = cols(pin = col_character()))</pre>
+analisis <- read_csv(content(r, "raw"), col_types = cols(pin = col_character()))</pre>
     </details>
   </div>
 </div>

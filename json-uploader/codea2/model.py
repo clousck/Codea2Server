@@ -12,7 +12,6 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from .solutions import level_for
 from .store import StoredFile
 
 
@@ -36,14 +35,12 @@ INCLUDE_LEGACY = os.environ.get("ANALYZE_OLD_FORMAT", "").strip() == "1"
 @dataclass(frozen=True)
 class ScenarioMeta:
     number: int
-    name: str  # pilar que trabaja
-    events_key: str  # lista de eventos dentro del registro
+    name: str  # nombre de la actividad en el documento de métricas
+    events_key: str  # lista de eventos que cuentan las métricas
     events_label: str
-    counters: tuple  # contadores del registro, en el orden del JSON
-    error_key: str  # el contador que mejor resume los errores del escenario
-    error_label: str
-    tries_key: str = ""  # segunda lista: los Probar del escenario 2 (desde el 22/10/2026)
-    tries_label: str = ""
+    unit_key: str  # campo que agrupa los eventos (módulo o receptáculo); vacío si no aplica
+    unit_label: str
+    counters: tuple  # contadores del registro que el documento nombra, en el orden del JSON
 
     @property
     def key(self):
@@ -54,27 +51,20 @@ class ScenarioMeta:
         return f"E{self.number}"
 
 
-# El formato cambió el 06/10/2026 y en uploads/ conviven los dos. Cada escenario lista primero
-# sus contadores de hoy y después los que solo traen los JSON anteriores; el que un archivo
-# no trae queda vacío. wrongSelections y wrongPlacements ya no vienen: se cuentan de la lista.
-_LEGACY = ("blocksReleased", "errorIncompleteSequence")
+# Los contadores de error cambiaron de nombre con el formato del 06/10/2026: en el escenario 1
+# el comando inválido pasó a ser errorInvalidUse y la secuencia incompleta dejó de venir. Se
+# listan todos; el que un archivo no trae queda vacío, nunca a cero.
+_ERRORS = ("errorCollisionBot", "errorIncompleteSequence", "errorInvalidCommand", "errorInvalidUse")
 
-# En el escenario 3 los intentos fallidos casi no ocurren por diseño (solo falla la pasada
-# que no clasifica nada): lo que distingue a un niño de otro son los comandos inválidos.
 SCENARIOS = {
-    1: ScenarioMeta(1, "Secuencialidad", "attempts", "Intentos",
-                    ("failedAttempts", "blocksGrabbed", "blocksConnected", "blockResets",
-                     "errorCollisionBot", "errorInvalidUse", *_LEGACY, "errorInvalidCommand"),
-                    "failedAttempts", "intentos fallidos"),
-    2: ScenarioMeta(2, "Condicionales", "selections", "Selecciones", ("failedAttempts", "wrongSelections"),
-                    "wrongSelections", "selecciones incorrectas", "attempts", "Pruebas"),
-    3: ScenarioMeta(3, "Bucles", "attempts", "Ejecuciones",
-                    ("failedAttempts", "blocksGrabbed", "blocksConnected", "errorInvalidCommand",
-                     *_LEGACY, "errorCollisionBot"),
-                    "errorInvalidCommand", "comandos inválidos"),
-    4: ScenarioMeta(4, "Patrones", "placements", "Colocaciones",
-                    ("wrongPlacements", "chipsGrabbed", "chipsReleased"),
-                    "wrongPlacements", "colocaciones incorrectas"),
+    1: ScenarioMeta(1, "Robot y puerta", "attempts", "Ejecuciones", "", "",
+                    ("failedAttempts", *_ERRORS)),
+    2: ScenarioMeta(2, "Reparación de la nave", "selections", "Selecciones", "module", "Módulo",
+                    ("wrongSelections",)),
+    3: ScenarioMeta(3, "Brazo robótico", "attempts", "Ejecuciones", "", "",
+                    ("failedAttempts", *_ERRORS)),
+    4: ScenarioMeta(4, "Chips y receptáculos", "placements", "Colocaciones", "socket", "Receptáculo",
+                    ("wrongPlacements", "chipsGrabbed", "chipsReleased")),
 }
 
 _ISO = re.compile(r"^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)(?:\.(\d+))?(Z|[+-]\d\d:?\d\d)?$")
@@ -114,21 +104,6 @@ def as_flag(value):
 def is_selected(event):
     """Si la pulsación marcó la opción. Desde el 06/10/2026 solo se registran las que marcan."""
     return as_flag(event.get("selected", True))
-
-
-def solution_percent(event):
-    """solutionPercent de un intento (0 a 100), o None.
-
-    Llega el 22/10/2026. -1 significa que el juego no tenía la solución cargada: no es un cero.
-    """
-    value = as_float(event.get("solutionPercent"))
-    return value if value is not None and 0 <= value <= 100 else None
-
-
-def remaining(event):
-    """remaining de una ejecución del escenario 3, o None si no viene o vale -1."""
-    value = as_int(event.get("remaining"))
-    return value if value is not None and value >= 0 else None
 
 
 def as_int(value):
@@ -179,9 +154,6 @@ class Scenario:
     ended_at: datetime | None
     events: tuple
     timed_out: bool = False  # la sala agotó sus 5 minutos y la historia siguió (desde el 12/10/2026)
-    tries: tuple = ()  # los Probar del escenario 2; vacío en los demás y en los JSON anteriores al 22/10/2026
-    difficulty: int | None = None  # la de la sesión: hace falta para comparar con la clave de soluciones
-    level: str | None = None  # versión de los niveles con que se jugó (solutions.level_for)
 
     @property
     def number(self):
@@ -193,21 +165,8 @@ class Scenario:
         return seconds_between(self.started_at, self.ended_at)
 
     def counter(self, key):
-        if key not in self.raw and self.present:
-            if key == "wrongSelections":
-                return sum(1 for e in self.events if is_selected(e) and not as_flag(e.get("correct")))
-            if key == "wrongPlacements":
-                return sum(1 for e in self.events if not as_flag(e.get("correct")))
+        """Un contador tal como viene en el JSON, o None si no viene."""
         return as_int(self.raw.get(key))
-
-    @property
-    def has_tries(self):
-        """Si el JSON trae la lista de pruebas: los anteriores al 22/10/2026 no la tienen."""
-        return bool(self.meta.tries_key) and isinstance(self.raw.get(self.meta.tries_key), list)
-
-    @property
-    def errors(self):
-        return self.counter(self.meta.error_key)
 
     def offset(self, event):
         """Segundos desde el inicio del escenario hasta un evento."""
@@ -225,9 +184,9 @@ class Run:
     ended_at: datetime | None
     scenarios: dict
     excluded: bool = False
-    note: str = ""
+    grade: str = ""  # calificación anotada en el panel
     issues: tuple = field(default_factory=tuple)
-    sheet: dict = field(default_factory=dict)  # ficha de sesión, rellenada en el panel
+    person: dict = field(default_factory=dict)  # participante y supervisor (people.resolve)
 
     @property
     def legacy(self):
@@ -296,17 +255,11 @@ class Run:
 def build_run(file):
     data = file.data
     scenarios = {}
-    first = data.get("escenario1")
-    first = first.get("attempts") if isinstance(first, dict) else None
-    level = level_for(as_int(data.get("difficulty")),
-                      [e for e in first if isinstance(e, dict)] if isinstance(first, list) else [],
-                      parse_utc(data.get("startedUtc")))
     for meta in SCENARIOS.values():
         raw = data.get(meta.key)
         present = isinstance(raw, dict)
         raw = raw if present else {}
         events = raw.get(meta.events_key)
-        tries = raw.get(meta.tries_key) if meta.tries_key else None
         scenarios[meta.number] = Scenario(
             meta=meta,
             raw=raw,
@@ -318,9 +271,6 @@ def build_run(file):
             ended_at=parse_utc(raw.get("endedUtc")),
             events=tuple(e for e in events if isinstance(e, dict)) if isinstance(events, list) else (),
             timed_out=as_flag(raw.get("timedOut")),
-            tries=tuple(e for e in tries if isinstance(e, dict)) if isinstance(tries, list) else (),
-            difficulty=as_int(data.get("difficulty")),
-            level=level,
         )
     pin = data.get("pin")
     return Run(
@@ -395,8 +345,8 @@ class Filters:
                 return False
             if (self.date_from and day < self.date_from) or (self.date_to and day > self.date_to):
                 return False
-        # Vale el PIN del visor o el corregido en la ficha
-        return not self.pin or self._pin_matches(run.pin) or self._pin_matches(run.sheet.get("participant", ""))
+        # Vale el PIN del visor o el corregido en el panel
+        return not self.pin or self._pin_matches(run.pin) or self._pin_matches(run.person.get("participant", ""))
 
     def apply(self, runs, with_excluded=None):
         """Las sesiones del recorte. Las excluidas solo entran si se piden."""

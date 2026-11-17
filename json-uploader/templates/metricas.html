@@ -7,11 +7,11 @@
 <div class="page-head">
   <div>
     <h1>Métricas · dificultad {{ DIFFICULTIES[filters.difficulty]|lower }}</h1>
-    <p class="sub">Dos métricas comunes, tres por escenario y el perfil de evidencias de los pilares de cada actividad, según el documento del 19/10/2026. Los conteos describen lo que pasó en el juego; no miden por sí solos el dominio de un pilar.</p>
+    <p class="sub">Las métricas del documento del 19/10/2026 que salen del JSON: MC1 y MC2 en los cuatro escenarios y tres por escenario. Se calculan solas con cada sesión que llega. Los conteos describen lo que pasó en el juego; no miden por sí solos el dominio de un pilar.</p>
   </div>
   <div class="btn-row">
     <a class="btn primary" href="{{ url_for('exportar', name='analisis', fmt='xlsx', **filters.query()) }}">Tabla de análisis (Excel)</a>
-    <a class="btn" href="{{ url_for('exportar', name='analisis', fmt='csv', **filters.query()) }}">CSV</a>
+    <a class="btn" href="{{ url_for('exportar', name='resumen', fmt='xlsx', **filters.query()) }}">Resumen (Excel)</a>
   </div>
 </div>
 
@@ -25,19 +25,21 @@
 
 {% if not runs %}
 <div class="card empty">
-  Todavía no hay sesiones de dificultad {{ DIFFICULTIES[filters.difficulty]|lower }} con el formato actual en este recorte.
+  Todavía no hay sesiones de dificultad {{ DIFFICULTIES[filters.difficulty]|lower }} en este recorte.
 </div>
 {% else %}
+<p class="sub" style="margin-bottom: 8px">Cada porcentaje de grupo se da de dos maneras: el promedio de los porcentajes de cada sesión (el valor grande) y el global con todos los eventos sumados, que pesa más a quien genera más eventos. Lo que no se puede calcular queda «sin dato», nunca en cero.</p>
 
 {% for summary in summaries %}
-<div class="section-head" id="e{{ summary.meta.number }}">
-  <h2>{{ summary.meta.short }} · {{ summary.title }}</h2>
-  <p class="sub">{{ summary.pillars }} · {{ summary.rows|length }} de {{ summary.sessions }} sesiones lo iniciaron</p>
+{% set meta = summary.meta %}
+<div class="section-head" id="e{{ meta.number }}">
+  <h2>{{ meta.short }} · {{ meta.name }}</h2>
+  <p class="sub">{{ summary.started }} de {{ summary.sessions }} sesiones lo iniciaron</p>
 </div>
 
 <div class="grid five">
-  {% for card in summary.cards %}
-  <div class="card metric" title="{{ card.hint }}">
+  {% for card in metric_cards(summary) %}
+  <div class="card metric" title="{{ card.hint }} Campos: {{ card.fields }}.">
     <h3><span class="code">{{ card.code }}</span>{{ card.name }}</h3>
     {% if card.value %}<div class="value">{{ card.value }}</div>{% endif %}
     <div class="note">{{ card.note }}</div>
@@ -50,23 +52,23 @@
 </div>
 
 <div class="card" style="margin-top: 16px">
-  {% if summary.breakdown %}
-  <h3>Por {{ summary.group_label|lower }}</h3>
-  <p class="sub">Sumando las sesiones del recorte. El primer acierto cuenta las sesiones cuya primera decisión ahí fue correcta.</p>
+  {% if summary.units %}
+  <h3>Por {{ meta.unit_label|lower }}</h3>
+  <p class="sub">Sumando las sesiones del recorte. «Primer acierto» cuenta las sesiones cuya primera decisión en ese {{ meta.unit_label|lower }} fue correcta.</p>
   <div class="card-body table-wrap">
     <table class="data compact">
       <thead>
-        <tr><th>{{ summary.group_label }}</th><th class="n">Sesiones</th><th class="n">N</th><th class="n">F</th><th class="n">% de error</th><th class="n">Primer acierto</th></tr>
+        <tr><th>{{ meta.unit_label }}</th><th class="n">Sesiones</th><th class="n">N</th><th class="n">F</th><th class="n">% de error</th><th class="n">Primer acierto</th></tr>
       </thead>
       <tbody>
-        {% for group in summary.breakdown %}
+        {% for unit in summary.units %}
         <tr>
-          <td>{{ group.name }}</td>
-          <td class="n">{{ group.sessions }}</td>
-          <td class="n">{{ group.N }}</td>
-          <td class="n">{{ group.F }}</td>
-          <td class="n">{{ group.PF|num if group.PF is not none else 'sin dato' }}{{ ' %' if group.PF is not none }}</td>
-          <td class="n">{{ group.A }} de {{ group.sessions }}{% if group.P1 is not none %} ({{ group.P1|num }} %){% endif %}</td>
+          <td>{{ unit.unit }}</td>
+          <td class="n">{{ unit.sessions }}</td>
+          <td class="n">{{ unit.N }}</td>
+          <td class="n">{{ unit.F }}</td>
+          <td class="n">{{ unit.PF|num if unit.PF is not none else 'sin dato' }}{{ ' %' if unit.PF is not none }}</td>
+          <td class="n">{{ unit.A }} de {{ unit.sessions }}{% if unit.P1 is not none %} ({{ unit.P1|num }} %){% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -74,57 +76,48 @@
   </div>
   {% endif %}
 
-  <details class="table-view"{% if not summary.breakdown %} style="margin-top: 0"{% endif %}>
+  <details class="table-view"{% if not summary.units %} style="margin-top: 0"{% endif %}>
     <summary>Ver sesión por sesión</summary>
     <p class="sub" style="margin-bottom: 8px">Un tiempo entre paréntesis está registrado en el JSON pero no entra en MC2; el motivo está en Observaciones.</p>
     <div class="table-wrap">
       <table class="data compact" data-sortable>
         <thead>
           <tr>
-            <th><button class="sort" type="button">PIN</button></th>
             <th><button class="sort" type="button">Participante</button></th>
             <th class="n"><button class="sort" type="button">G</button></th>
             <th class="n"><button class="sort" type="button">Tiempo (s)</button></th>
             <th class="n"><button class="sort" type="button">N</button></th>
-            {% if summary.meta.number != 3 %}<th class="n"><button class="sort" type="button">F</button></th><th class="n"><button class="sort" type="button">% error</button></th>{% endif %}
-            {% if summary.meta.events_key == 'attempts' %}<th class="n"><button class="sort" type="button">K</button></th>{% else %}<th class="n">Primer acierto</th>{% endif %}
-            {% if summary.meta.number == 3 %}<th class="n"><button class="sort" type="button">C</button></th>{% endif %}
-            {% if summary.meta.events_key == 'attempts' %}<th class="n" title="Cercanía a la solución del primer intento (E1: cuenta del panel; E3: solutionPercent del visor). Contexto, no métrica del documento"><button class="sort" type="button">Cercanía 1.º</button></th>{% endif %}
-            {% if summary.meta.number == 1 %}<th class="n" title="E1S · Cercanía media de los intentos que no resolvieron"><button class="sort" type="button">Cercanía fallidos</button></th><th class="n" title="E1S · Mejor cercanía sin resolver"><button class="sort" type="button">Mejor sin resolver</button></th><th class="n" title="E1I · 1.er intento: instrucciones que faltan · que sobran · % en orden"><button class="sort" type="button">1.er intento: faltan · sobran · orden</button></th>{% endif %}
-            {% if summary.meta.tries_key %}<th class="n" title="Pruebas (Probar) sin resolver, de todas las pruebas"><button class="sort" type="button">Pruebas fallidas</button></th>{% endif %}
+            {% if meta.events_key == 'attempts' %}<th class="n"><button class="sort" type="button">K</button></th>{% endif %}
+            {% if meta.number != 3 %}<th class="n"><button class="sort" type="button">F</button></th><th class="n"><button class="sort" type="button">% error</button></th>{% endif %}
+            {% if meta.unit_key %}<th class="n"><button class="sort" type="button">Primer acierto</button></th>{% endif %}
+            {% if meta.number == 3 %}<th class="n" title="Ejecuciones sin resolución registrada"><button class="sort" type="button">Sin resolución</button></th><th class="n"><button class="sort" type="button">C</button></th>{% endif %}
+            {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<th class="n" title="{{ COUNTER_DOCS[key] }}"><button class="sort" type="button">{{ COUNTER_LABELS[key] }}</button></th>{% endfor %}
             <th>Observaciones</th>
           </tr>
         </thead>
         <tbody>
           {% for row in summary.rows %}
           <tr>
-            <td><a href="{{ url_for('sesion', run_id=row.run.id, **filters.query()) }}#e{{ summary.meta.number }}">{{ row.run.pin }}</a></td>
-            <td>{{ row.run.sheet.participant or '—' }}</td>
+            <td><a href="{{ url_for('sesion', run_id=row.run.id, **filters.query()) }}#e{{ meta.number }}">{{ row.run.person.participant or row.run.pin or '(sin PIN)' }}</a>{% if row.run.grade %} <span class="sub">· {{ row.run.grade|replace('.', ',') }}</span>{% endif %}</td>
             <td class="n">{{ row.G if row.G is not none else '—' }}</td>
             <td class="n" data-v="{{ row.recorded if row.recorded is not none else '' }}">
               {%- if row.seconds is not none %}{{ row.seconds|num }}
-              {%- elif row.recorded %}<span class="sub" title="Registrado por la aplicación, pero fuera de MC2: {{ row.timeWhy }}">({{ row.recorded|num }})</span>
+              {%- elif row.recorded %}<span class="sub" title="Registrado por la aplicación, pero fuera de MC2: {{ row.time_why }}">({{ row.recorded|num }})</span>
               {%- else %}—{% endif -%}
             </td>
             <td class="n">{{ row.N if row.N is not none else '—' }}</td>
-            {% if summary.meta.number != 3 %}
-            <td class="n">{{ row.F if row.F is not none else '—' }}</td>
+            {% if meta.events_key == 'attempts' %}<td class="n">{{ row.K if row.K is not none else '—' }}</td>{% endif %}
+            {% if meta.number != 3 %}
+            <td class="n">{{ row.F if row.F is not none else '—' }}{% if row.consistent == false %} <span class="status warn" title="El contador de la aplicación vale {{ row.control }}: se conservan los dos">≠ {{ row.control }}</span>{% endif %}</td>
             <td class="n">{{ row.PF|num if row.PF is not none else '—' }}</td>
             {% endif %}
-            {% if summary.meta.events_key == 'attempts' %}
-            <td class="n">{{ row.K if row.K is not none else '—' }}</td>
-            {% else %}
-            <td class="n">{% if row.M %}{{ row.A }} de {{ row.M }}{% else %}—{% endif %}</td>
+            {% if meta.unit_key %}<td class="n" data-v="{{ row.P1 if row.P1 is not none else '' }}">{% if row.M %}{{ row.A }} de {{ row.M }}{% else %}—{% endif %}</td>{% endif %}
+            {% if meta.number == 3 %}
+            <td class="n">{{ row.unsolved if row.unsolved is not none else '—' }}</td>
+            <td class="n" title="{{ row.pairs }} pares evaluables, {{ row.pairsExcluded }} excluidos">{{ row.C if row.C is not none else '—' }}</td>
             {% endif %}
-            {% if summary.meta.number == 3 %}<td class="n">{{ row.C if row.C is not none else '—' }}</td>{% endif %}
-            {% if summary.meta.events_key == 'attempts' %}<td class="n" data-v="{{ row.S1 if row.S1 is not none else '' }}">{{ (row.S1|num ~ ' %') if row.S1 is not none else '—' }}</td>{% endif %}
-            {% if summary.meta.number == 1 %}
-            <td class="n" data-v="{{ row.Smean if row.Smean is not none else '' }}">{{ (row.Smean|num(0) ~ ' %') if row.Smean is not none else '—' }}</td>
-            <td class="n" data-v="{{ row.Sbest if row.Sbest is not none else '' }}">{{ (row.Sbest|num(0) ~ ' %') if row.Sbest is not none else '—' }}</td>
-            <td class="n" data-v="{{ row.I1order if row.I1order is not none else '' }}">{% if row.I1missing is not none %}{{ row.I1missing }} · {{ row.I1extra }} · {{ (row.I1order|num(0) ~ ' %') if row.I1order is not none else '—' }}{% else %}—{% endif %}</td>
-            {% endif %}
-            {% if summary.meta.tries_key %}<td class="n" data-v="{{ row.failedTries if row.tries is not none else '' }}">{{ (row.failedTries ~ ' de ' ~ row.tries) if row.tries is not none else '—' }}</td>{% endif %}
-            <td class="sub">{{ [row.gWhy, row.timeWhy if row.seconds is none and row.timeWhy != row.gWhy else '']|select|join(' · ') }}</td>
+            {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<td class="n">{{ row.counters[key] if row.counters[key] is not none else '—' }}</td>{% endfor %}
+            <td class="sub">{{ [row.G_why, row.time_why if row.seconds is none and row.time_why != row.G_why else '']|select|join(' · ') }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -132,38 +125,8 @@
     </div>
   </details>
 </div>
-
-{% set profile = summary.profile %}
-<div class="card" style="margin-top: 16px" id="e{{ summary.meta.number }}p">
-  <h3><span class="code">{{ profile.code }}</span>Perfil de evidencias de los pilares</h3>
-  <p class="sub">De la ficha de cada sesión, no del JSON: dos criterios por dimensión, valorados por quien observa. {{ profile.with_sheet }} de {{ profile.sessions }} sesiones que iniciaron el escenario tienen alguna valoración.</p>
-  <div class="card-body table-wrap">
-    <table class="data compact">
-      <thead>
-        <tr>
-          <th>Dimensión</th><th>Criterios observables en esta actividad</th>
-          <th class="n" title="Sesiones con los dos criterios evaluados (1 o 0)">Con los dos</th>
-          <th class="n" title="Sesiones que iniciaron el escenario sin los dos criterios evaluados. Entre paréntesis, las que tienen alguno (NC)">Pendientes</th>
-          <th class="n">0 %</th><th class="n">50 %</th><th class="n">100 %</th>
-          <th class="n" title="Promedio de los porcentajes individuales completos. Las sesiones pendientes no entran como cero">Promedio</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for row in profile.rows %}
-        <tr>
-          <td class="nowrap"><strong>{{ row.short }}</strong> · {{ row.name }}<div class="sub mono">{{ row.code }}</div></td>
-          <td class="sub">1. {{ row.criteria[0] }}<br>2. {{ row.criteria[1] }}<br><em>{{ row.question }}</em></td>
-          <td class="n">{{ row.n }}</td>
-          <td class="n">{{ row.pending }}{% if row.partial %} <span class="sub">({{ row.partial }} NC)</span>{% endif %}</td>
-          {% for count in row.spread %}<td class="n">{{ count if row.n else '—' }}</td>{% endfor %}
-          <td class="n">{{ (row.mean|num ~ ' %') if row.mean is not none else 'sin dato' }}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <p class="figure-note">Cada porcentaje es 0, 50 o 100 % de los dos criterios de esta ficha, solo si los dos se evaluaron; con un NO queda NC. Las cuatro dimensiones se leen por separado: no suman 100 % ni forman una nota global. La ficha se rellena en la página de cada sesión.</p>
-</div>
 {% endfor %}
+
+<p class="figure-note" style="margin-top: 16px">Los perfiles de evidencias de los pilares (E1P a E4P, registros O1 a O4) son observación del docente y se registran fuera del panel. Para unirlos con estas métricas usa el código del participante y el archivo de la sesión de la tabla de análisis.</p>
 {% endif %}
 {% endblock %}

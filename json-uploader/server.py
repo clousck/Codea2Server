@@ -18,7 +18,7 @@ from flask import (Flask, Response, abort, flash, redirect, render_template, req
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.utils import secure_filename
 
-from codea2 import exports, metrics, sheet, stats, tables
+from codea2 import exports, metrics, people, tables
 from codea2.dataset import Dataset
 from codea2.model import DIFFICULTIES, SCENARIOS, ZONE, Filters
 from codea2.store import ALLOWED_EXTENSIONS, Store
@@ -230,24 +230,8 @@ def metricas():
         return redirect(url_for("metricas", **filters.query(difficulty=busiest)))
     return render_template(
         "metricas.html", **scope,
-        summaries=[metrics.scenario_summary(runs, number) for number in SCENARIOS],
-        sheet=sheet,
+        summaries=[metrics.summary(runs, number) for number in SCENARIOS],
         legacy_count=sum(1 for r in scope["matching"] if r.legacy and not r.excluded and r.left_out),
-    )
-
-
-@app.route("/exploracion")
-@viewer
-def resumen():
-    scope = _scope()
-    runs = scope["runs"]
-    return render_template(
-        "resumen.html", **scope,
-        headline=stats.headline(runs),
-        cards=stats.scenario_cards(runs),
-        strip=stats.time_strip(runs),
-        days=stats.sessions_per_day(runs),
-        descriptives=stats.descriptives(runs),
     )
 
 
@@ -267,13 +251,11 @@ def sesion(run_id):
         abort(404, description="No hay ninguna sesión con ese nombre.")
     index = runs.index(run)
     return render_template(
-        "sesion.html", run=run, sheet=sheet,
-        measures={n: metrics.scenario_metrics(run, n) for n in run.scenarios},
+        "sesion.html", run=run,
+        measures={n: metrics.measure(run, n) for n in run.scenarios},
+        events={n: metrics.event_rows(s) for n, s in run.scenarios.items()},
         previous=runs[index - 1] if index else None,
         following=runs[index + 1] if index + 1 < len(runs) else None,
-        timeline=stats.timeline(run),
-        details={n: stats.scenario_detail(s) for n, s in run.scenarios.items()},
-        tries={n: stats.tries_detail(s) for n, s in run.scenarios.items()},
         raw=json.dumps(run.raw, ensure_ascii=False, indent=2),
     )
 
@@ -284,26 +266,28 @@ def sesion_estado(run_id):
     run = dataset.get(run_id)
     if run is None:
         abort(404)
+    fields = {}
     # El formulario manda un "0" oculto y, si la casilla está marcada, un "1" detrás: vale el último
     excluded = request.form.getlist("excluded")
-    pin_fix = request.form.get("pinFix", "").strip()
-    if pin_fix and not sheet.valid_code(pin_fix):
-        flash(f"El PIN corregido tiene que ser de 4 cifras: «{pin_fix}» no se guardó.", "error")
-    store.set_state(run.file.name,
-                    excluded=excluded[-1] == "1" if excluded else None,
-                    note=request.form.get("note"),
-                    **sheet.from_form(request.form))
+    if excluded:
+        fields["excluded"] = excluded[-1] == "1"
+    if "pinFix" in request.form:
+        pin_fix = request.form["pinFix"].strip()
+        if pin_fix and not people.valid_code(pin_fix):
+            flash(f"El PIN corregido tiene que ser de 4 cifras: «{pin_fix}» no se guardó.", "error")
+        else:
+            fields["pinFix"] = pin_fix
+    if "grade" in request.form:
+        grade, error = people.parse_grade(request.form["grade"])
+        if error:
+            flash(error, "error")
+        else:
+            fields["grade"] = grade
+    store.set_state(run.file.name, **fields)
     if request.headers.get("X-Requested-With") == "fetch":
         return {"status": "ok"}
     target = request.form.get("next")
     return redirect(_safe_next(target) if target else url_for("sesion", run_id=run_id))
-
-
-@app.route("/escenarios")
-@viewer
-def escenarios():
-    scope = _scope()
-    return render_template("escenarios.html", **scope, sections=stats.scenario_sections(scope["runs"]))
 
 
 @app.route("/datos")
@@ -337,16 +321,16 @@ def personas():
     sessions_of = {}
     for run in runs:
         if not run.excluded:
-            sessions_of.setdefault(run.sheet["participant"], []).append(run)
+            sessions_of.setdefault(run.person["participant"], []).append(run)
     by_supervisor = {}
     for code, student in students.items():
         by_supervisor[student["supervisor"]] = by_supervisor.get(student["supervisor"], 0) + 1
     # Lo que aún no cuadra con las listas
-    unknown = [r for r in runs if not r.excluded and students and not r.sheet["listed"]]
+    unknown = [r for r in runs if not r.excluded and students and not r.person["listed"]]
     missing = sorted({s["supervisor"] for s in students.values()} - set(supervisors))
     chosen = request.args.get("supervisor", "")
     shown = {c: s for c, s in students.items() if not chosen or s["supervisor"] == chosen}
-    return render_template("personas.html", sheet=sheet, supervisors=supervisors, students=shown, all_students=students,
+    return render_template("personas.html", supervisors=supervisors, students=shown, all_students=students,
                            sessions_of=sessions_of, by_supervisor=by_supervisor, unknown=unknown, missing=missing,
                            chosen=chosen, suggested=request.args.get("codigo", ""))
 
@@ -613,7 +597,8 @@ def _template_globals():
         "DIFFICULTIES": DIFFICULTIES,
         "COUNTER_LABELS": tables.COUNTER_LABELS,
         "COUNTER_DOCS": tables.COUNTER_DOCS,
-        "TITLES": metrics.TITLES,
+        "DEFINITIONS": metrics.DEFINITIONS,
+        "metric_cards": metrics.cards,
         "zone_name": getattr(ZONE, "key", None) or str(ZONE),
         # El recorte viaja en la URL: las páginas sin recorte propio lo conservan en los enlaces
         "filters": Filters.from_args(request.args),

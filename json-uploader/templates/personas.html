@@ -6,7 +6,7 @@
 <div class="page-head">
   <div>
     <h1>Personas</h1>
-    <p class="sub">El PIN que se teclea en el visor es el <strong>código del estudiante</strong> (4 cifras), el mismo en su sesión inicial y en la final. Con él, la ficha de cada sesión pone sola el nombre del estudiante y su supervisor. Los códigos se dan por bloques del supervisor (07 → 0701, 0702…) y no se reutilizan nunca.</p>
+    <p class="sub">El PIN que se teclea en el visor es el <strong>código del estudiante</strong> (4 cifras), el mismo en todas sus sesiones. Con él, cada sesión se une sola al estudiante y a su supervisor. Los códigos se dan por bloques del supervisor (07 → 0701, 0702…) y no se reutilizan nunca.</p>
   </div>
   <div class="btn-row">
     <a class="btn" href="{{ url_for('personas_lista', supervisor=chosen) }}" target="_blank">Lista para imprimir</a>
@@ -17,8 +17,8 @@
 <div class="stack">
   {% if unknown %}
   <div class="notice error" role="status">
-    {{ unknown|length }} {{ 'sesión tiene' if unknown|length == 1 else 'sesiones tienen' }} un PIN que no está en la lista. Si se tecleó mal en el visor, corrígelo en su ficha; si es un estudiante nuevo, añádelo aquí abajo:
-    {% for run in unknown %}<a href="{{ url_for('sesion', run_id=run.id) }}#ficha"><code>{{ run.sheet.participant }}</code></a>{{ ', ' if not loop.last }}{% endfor %}.
+    {{ unknown|length }} {{ 'sesión tiene' if unknown|length == 1 else 'sesiones tienen' }} un PIN que no está en la lista. Si se tecleó mal en el visor, corrígelo en la página de la sesión; si es un estudiante nuevo, añádelo aquí abajo:
+    {% for run in unknown %}<a href="{{ url_for('sesion', run_id=run.id) }}#identidad"><code>{{ run.person.participant }}</code></a>{{ ', ' if not loop.last }}{% endfor %}.
   </div>
   {% endif %}
   {% if missing %}
@@ -69,7 +69,7 @@
 
   <section class="card" id="estudiantes">
     <h3>Estudiantes</h3>
-    <p class="sub">Un nombre por línea: cada uno recibe el siguiente código libre del bloque del supervisor. Para respetar una lista ya numerada, pon el código delante: <code>0701 Ana Pérez</code>. Si alguna línea falla no se añade ninguna, para no dejar la lista a medias. Los nombres solo se ven aquí y en la ficha, con la sesión iniciada; las descargas de datos llevan solo el código.</p>
+    <p class="sub">Un nombre por línea: cada uno recibe el siguiente código libre del bloque del supervisor. Para respetar una lista ya numerada, pon el código delante: <code>0701 Ana Pérez</code>. Si alguna línea falla no se añade ninguna, para no dejar la lista a medias. Los nombres solo se ven en el panel, con la sesión iniciada; las descargas de datos llevan solo el código.</p>
     {% if supervisors %}
     <form class="card-body ficha" method="post" action="{{ url_for('personas_estudiantes') }}">
       <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -113,8 +113,7 @@
               </form>
             </td>
             <td data-v="{{ sessions|length }}">
-              {% for run in sessions %}<a href="{{ url_for('sesion', run_id=run.id) }}">{{ sheet.MOMENTS.get(sheet.value(run.sheet, 'moment'), 'sin momento') }}{% if not run.sheet.saved %}*{% endif %}</a>{{ ' · ' if not loop.last }}{% else %}<span class="sub">—</span>{% endfor %}
-              {% if sessions and sessions|selectattr('sheet.saved', 'undefined')|list %}<div class="sub">* propuesto, falta guardar la ficha</div>{% endif %}
+              {% for run in sessions %}<a href="{{ url_for('sesion', run_id=run.id) }}">{{ run.started_at|dt('%d/%m') }}{% if run.grade %} ({{ run.grade|replace('.', ',') }}){% endif %}</a>{{ ' · ' if not loop.last }}{% else %}<span class="sub">—</span>{% endfor %}
             </td>
             <td class="n">
               <form method="post" action="{{ url_for('personas_estudiante', code=code) }}">

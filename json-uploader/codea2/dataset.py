@@ -3,7 +3,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from . import sheet as ficha
+from . import people
 from .checks import check_run, cross_checks, roster_checks
 from .model import build_run
 
@@ -32,12 +32,11 @@ class Dataset:
             built[file.name] = cached
             entry = state.get(file.name) or {}
             runs.append(replace(cached[1], excluded=bool(entry.get("excluded")),
-                                note=str(entry.get("note") or ""),
-                                sheet=ficha.resolve(entry, cached[1].pin, supervisors, students)))
+                                grade=str(entry.get("grade") or ""),
+                                person=people.resolve(entry, cached[1].pin, supervisors, students)))
         self._built = built
 
         runs.sort(key=lambda r: (r.started_at or _NO_START, r.file.name))
-        ficha.propose_moments(runs)
         extra = cross_checks(runs)
         roster = roster_checks(runs, students)
         return [replace(r, issues=r.issues + tuple(extra.get(r.id, ())) + tuple(roster.get(r.id, ())))
