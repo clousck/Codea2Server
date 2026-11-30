@@ -1,8 +1,10 @@
 """Métricas oficiales de CODEA2, calculadas solas a partir de cada JSON.
 
-Siguen el documento «Métricas por escenario de CODEA2» del 19/10/2026 y solo las que salen
-del registro: MC1 y MC2 en los cuatro escenarios y E1A a E4C. Los perfiles de los pilares
-(E1P a E4P, registros O1 a O4) son observación del docente y se llevan fuera del panel.
+Siguen el documento «Métricas por escenario de CODEA2» del 29/11/2026 y solo las que salen
+del registro: MC1 y MC2 en los cuatro escenarios, E1A a E4C y la distribución automática por
+pilar, E1J a E4J (pillars.py). Además, fuera del documento y provisional, el indicador de
+desempeño por pilar, E1J2 a E4J2 (indicators.py). Los perfiles de los pilares (E1P a E4P, registros O1 a O4) son
+observación del docente y se llevan fuera del panel.
 
 Reglas comunes (secciones 1.1, 2 y 8):
 - La unidad es una sesión en un escenario y una dificultad. Las dificultades no se mezclan.
@@ -20,6 +22,7 @@ from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from . import indicators, pillars
 from .checks import seq_of
 from .model import SCENARIOS, as_int, is_selected, parse_utc
 
@@ -72,6 +75,22 @@ DEFINITIONS = {
     "E4C": Definition("E4C", "Primer acierto por receptáculo", "placements[].socket, correct, timestamp",
                       "A = receptáculos cuya primera colocación fue correcta; M = receptáculos con primera "
                       "colocación. P1 = A / M × 100, con la cobertura M frente a socketsRequired."),
+    "E1J": Definition("E1J", "Distribución automática por pilar", "attempts[].solved, sequence",
+                      "P = 100 × S / N. Cada ejecución con secuencia aporta 1 a PA. Sin registros, NC."),
+    "E2J": Definition("E2J", "Distribución automática por pilar", "selections[].selected, correct, module, option",
+                      "P = 100 × S / N. Cada selección aporta 1 a TD. Las deselecciones no cuentan. Sin "
+                      "registros, NC."),
+    "E3J": Definition("E3J", "Distribución automática por pilar", "attempts[].solved, sequence, repetitions",
+                      "PA = 100 − 50R / N; RP = 50R / N, con R = ejecuciones con repetitions > 1. Sin "
+                      "registros, NC."),
+    "E4J": Definition("E4J", "Distribución automática por pilar", "placements[].correct, socket, chip",
+                      "P = 100 × S / N. Cada colocación aporta 0,5 a TD y 0,5 a RP. Sin registros, NC."),
+    **{f"E{n}J2": Definition(f"E{n}J2", "Indicador de desempeño por pilar (provisional)", fields,
+                             " · ".join(f"{p}: {indicators.HOW[n, p]}" for p in indicators.APPLIES[n]) + ".")
+       for n, fields in ((1, "attempts[].sequence, solutionPercent"),
+                         (2, "attempts[].module, solved; selections[].correct"),
+                         (3, "attempts[].repetitions, remaining, itemType, solutionPercent"),
+                         (4, "placements[].socket, correct"))},
 }
 
 # Las métricas de cada escenario, en el orden del documento
@@ -266,7 +285,8 @@ def measure(run, number):
                timedOut=scenario.timed_out if "timedOut" in scenario.raw else None,
                endReason=scenario.end_reason, pausedSeconds=scenario.paused_seconds,
                G_why="", time_why="", units=[], events=[],
-               counters={key: scenario.counter(key) for key in meta.counters})
+               counters={key: scenario.counter(key) for key in meta.counters},
+               pillars=pillars.distribution(scenario), performance=None)
 
     # MC1 · logro final (sección 2.1)
     if not scenario.started:
@@ -344,6 +364,11 @@ def measure(run, number):
     if control and row["F"] is not None:
         row["control"] = row["counters"].get(control)
         row["consistent"] = None if row["control"] is None else row["control"] == row["F"]
+
+    # E1J2 a E4J2. En el escenario 2 los Probar van en attempts, aparte de las selecciones
+    tests = scenario.raw.get("attempts") if number == 2 else None
+    tests = ordered(t for t in tests if isinstance(t, dict)) if isinstance(tests, list) else []
+    row["performance"] = indicators.performance(row, run.difficulty, tests, scenario.required("itemsRequired"))
     return row
 
 
@@ -403,6 +428,8 @@ def summary(runs, number):
                 "excluded": Counter(r["time_why"].split(":")[0] for r in started if r["seconds"] is None)},
         "N": describe(r["N"] for r in started),
         "counters": {key: describe(r["counters"].get(key) for r in started) for key in meta.counters},
+        "pillars": pillars.group(r["pillars"] for r in rows),
+        "performance": indicators.group(rows, number, runs[0].difficulty if runs else None),
     }
     if meta.events_key == "attempts":
         result["K"] = {**describe(r["K"] for r in started),

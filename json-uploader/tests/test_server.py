@@ -23,7 +23,7 @@ os.environ.update(UPLOAD_DIR=UPLOADS, UPLOAD_API_KEY="clave-visor", DASHBOARD_PA
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import server  # noqa: E402
-from codea2 import model  # noqa: E402
+from codea2 import model, pillars  # noqa: E402
 
 logging.disable(logging.CRITICAL)
 
@@ -315,7 +315,8 @@ class TablesTest(ServerCase):
 
     def test_workbook_keeps_types(self):
         book = load_workbook(io.BytesIO(self.client.get("/exportar/todo.xlsx").data))
-        self.assertEqual(book.sheetnames, ["analisis", "resumen", "sesiones", "eventos", "unidades", "avisos",
+        self.assertEqual(book.sheetnames, ["analisis", "resumen", "sesiones", "eventos", "unidades", "pilares", "pilares_j1",
+                                           "avisos",
                                            "diccionario"])
         sheet = book["analisis"]
         row = dict(zip([c.value for c in sheet[1]], sheet[2]))
@@ -488,7 +489,8 @@ class DocumentExamplesTest(ServerCase):
         response = self.client.get("/", headers=BROWSER)
         self.assertEqual((response.status_code, response.headers["Location"]), (302, "/?dif=1"))
         page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
-        for code in ("MC1", "MC2", "E1A", "E1B", "E1C", "E2A", "E2B", "E2C", "E3A", "E3B", "E3C", "E4A", "E4B", "E4C"):
+        for code in ("MC1", "MC2", "E1A", "E1B", "E1C", "E2A", "E2B", "E2C", "E3A", "E3B", "E3C", "E4A", "E4B", "E4C",
+                     "E1J2", "E2J2", "E3J2", "E4J2"):
             self.assertIn(f">{code}<", page)
         # Los perfiles de los pilares y las métricas fuera del documento ya no tienen tarjeta
         for gone in (">E1P<", ">E2P<", ">E1S<", ">E1I<", "Ficha"):
@@ -849,6 +851,209 @@ class FormatOneTest(ServerCase):
         page = self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True)
         self.assertIn("mezcla 2 versiones de la aplicación (1.5.0, 1.6.0)", page)
         self.assertEqual({r["appVersions"] for r in self.rows("resumen")}, {"1.5.0, 1.6.0"})
+
+
+class PillarsTest(ServerCase):
+    """E1J a E4J (documento del 29/11/2026, reglas J1.0)."""
+
+    NAME = "0101_7_F1F1F.json"
+
+    def setUp(self):
+        super().setUp()
+        model.INCLUDE_LEGACY = False
+        self.login()
+
+    def save(self, change=lambda data: None):
+        data = json.loads(sample(self.NAME))
+        change(data)
+        self.put(self.NAME, json.dumps(data).encode())
+        return {r["scenario"]: r for r in self.rows("pilares_j1")}
+
+    def shares(self, row):
+        return tuple(row[f"J_{p}"] for p in ("D", "TD", "PA", "RP"))
+
+    def test_cases_of_section_1_5(self):
+        def e3(data):
+            base = data["escenario3"]["attempts"][0]
+            data["escenario3"]["attempts"] = [dict(base, repetitions=n, seq=50 + i) for i, n in enumerate((1, 2, 3, 4))]
+        rows = self.save(e3)
+        self.assertEqual(self.shares(rows["1"]), ("0", "0", "100", "0"))
+        self.assertEqual(self.shares(rows["2"]), ("0", "100", "0", "0"))
+        # El ejemplo del documento: N = 4, R = 3
+        self.assertEqual((rows["3"]["N"], rows["3"]["R"], rows["3"]["S_PA"], rows["3"]["S_RP"]), ("4", "3", "2.5", "1.5"))
+        self.assertEqual(self.shares(rows["3"]), ("0", "0", "62.5", "37.5"))
+        self.assertEqual(self.shares(rows["4"]), ("0", "50", "0", "50"))
+
+    def test_counts(self):
+        rows = self.save()
+        self.assertEqual((rows["2"]["received"], rows["2"]["deselected"], rows["2"]["N"], rows["2"]["coverage"]),
+                         ("6", "1", "5", "100"))
+        # El duplicado se señala y sigue contando, aunque E4A lo descarte
+        self.assertEqual((rows["4"]["N"], rows["4"]["duplicates"]), ("7", "1"))
+
+    def test_visor_booleans(self):
+        def booleans(data):
+            for key, events, flag in (("1", "attempts", "solved"), ("2", "selections", "correct"),
+                                      ("3", "attempts", "solved"), ("4", "placements", "correct")):
+                for event in data[f"escenario{key}"][events]:
+                    event[flag] = bool(event[flag])
+        rows = self.save(booleans)
+        self.assertEqual([rows[n]["N"] for n in "1234"], ["3", "5", "3", "7"])
+        self.assertEqual(rows["1"]["booleans"], "3")
+
+    def test_invalid_entries(self):
+        def spoil(data):
+            first, second, third = data["escenario1"]["attempts"]
+            first["solved"], second["sequence"] = "1", [" "]
+            data["escenario3"]["attempts"][0]["repetitions"] = 0
+            data["escenario3"]["attempts"][1]["repetitions"] = True
+            data["escenario2"]["selections"][0]["selected"] = None
+            data["escenario4"]["placements"].append("roto")
+        rows = self.save(spoil)
+        self.assertEqual((rows["1"]["N"], rows["1"]["invalid"], rows["1"]["coverage"]), ("1", "2", "33.3"))
+        self.assertEqual((rows["3"]["N"], rows["3"]["invalid"]), ("1", "2"))
+        self.assertEqual((rows["2"]["N"], rows["2"]["invalid"]), ("4", "1"))
+        self.assertEqual((rows["4"]["N"], rows["4"]["invalid"]), ("7", "1"))
+
+    def test_no_records_is_nc(self):
+        def empty(data):
+            data["escenario1"]["attempts"] = []
+            del data["escenario2"]["selections"]
+            data["escenario3"]["started"] = False
+            data["escenario4"]["completed"] = False  # sin completar también se procesa
+        rows = self.save(empty)
+        self.assertEqual((rows["1"]["N"], rows["1"]["coverage"], self.shares(rows["1"])), ("0", "", ("",) * 4))
+        self.assertEqual((rows["2"]["listMissing"], self.shares(rows["2"])), ("1", ("",) * 4))
+        self.assertEqual((rows["3"]["started"], rows["3"]["N"]), ("0", ""))
+        self.assertEqual(self.shares(rows["4"]), ("0", "50", "0", "50"))
+        for path in ("/?dif=1", "/sesiones/0101_7_F1F1F", "/exportar/todo.xlsx"):
+            self.assertEqual(self.status(path), 200, path)
+
+    def test_rounding_adds_up_to_100(self):
+        # Tres tercios: la décima que sobra es del primero en el orden D, TD, PA, RP
+        self.assertEqual(pillars.shares({"D": 0, "TD": 1, "PA": 1, "RP": 1}, 3),
+                         {"D": 0, "TD": 33.4, "PA": 33.3, "RP": 33.3})
+        self.assertEqual(pillars.shares({"D": 0, "TD": 0, "PA": 5, "RP": 1}, 6),
+                         {"D": 0, "TD": 0, "PA": 83.3, "RP": 16.7})
+
+    def test_group_both_ways(self):
+        self.save()
+        other = json.loads(sample(self.NAME))
+        other.update(pin="0102", sessionId=8)
+        base = other["escenario3"]["attempts"][0]
+        other["escenario3"]["attempts"] = [dict(base, repetitions=1)]
+        self.put("0102_8_F1F1F.json", json.dumps(other).encode())
+        rows = {r["indicator"]: r for r in self.rows("resumen") if r["code"] == "E3J"}
+        # Una sesión 50 % (N = 3) y otra 100 % (N = 1): promedio 75, global 2,5 de 4
+        self.assertEqual(rows["Pensamiento algorítmico · promedio de los individuales"]["value"], "75")
+        overall = rows["Pensamiento algorítmico · global ΣS/ΣN"]
+        self.assertEqual((overall["value"], overall["numerator"], overall["denominator"]), ("62.5", "2.5", "4"))
+
+
+class PerformanceTest(ServerCase):
+    """E1J2 a E4J2 (reglas J2.0, provisionales)."""
+
+    NAME = "0101_7_F1F1F.json"
+
+    def setUp(self):
+        super().setUp()
+        model.INCLUDE_LEGACY = False
+        self.login()
+
+    def save(self, change=lambda data: None, name=NAME):
+        data = json.loads(sample(self.NAME))
+        change(data)
+        self.put(name, json.dumps(data).encode())
+        return {(r["scenario"], r["pillar"]): r for r in self.rows("pilares") if r["file"] == name}
+
+    def test_values(self):
+        def quality(data):
+            for attempt, value in zip(data["escenario1"]["attempts"], (50, 75, 100)):
+                attempt["solutionPercent"] = value
+            data["escenario2"]["attempts"] = [
+                {"seq": 90, "module": "motores", "solved": False}, {"seq": 91, "module": "motores", "solved": True},
+                {"seq": 92, "module": "generadores", "solved": True}]
+        rows = self.save(quality)
+        values = {k: r["value"] for k, r in rows.items() if r["state"] == "ok"}
+        # E1: dos secuencias con dos de las tres partes y una completa
+        self.assertEqual((values[("1", "D")], values[("1", "PA")]), ("77.8", "75"))
+        # E2: un módulo de dos reparado al primer Probar; 3 de 5 selecciones correctas
+        self.assertEqual((values[("2", "D")], values[("2", "TD")]), ("50", "60"))
+        # E3: objeto y repeticiones; la primera ejecución falla las repeticiones
+        self.assertEqual((values[("3", "D")], values[("3", "RP")]), ("83.3", "66.7"))
+        # E4: 4 receptáculos en 4 tramos, sin contar el seq repetido; 4 de 6; 2 de 4
+        self.assertEqual((values[("4", "D")], values[("4", "TD")], values[("4", "RP")]), ("100", "66.7", "50"))
+
+    def test_what_does_not_apply_is_not_zero(self):
+        rows = self.save()
+        for key in (("1", "TD"), ("1", "RP"), ("2", "PA"), ("2", "RP"), ("3", "TD"), ("3", "PA"), ("4", "PA")):
+            self.assertEqual((rows[key]["state"], rows[key]["value"]), ("NA", ""), key)
+
+    def test_e3_algorithmic_only_in_intermediate(self):
+        def intermediate(data):
+            data["difficulty"] = 2
+            for attempt in data["escenario3"]["attempts"]:
+                attempt["solutionPercent"] = 50
+        rows = self.save(intermediate)
+        self.assertEqual((rows[("3", "PA")]["state"], rows[("3", "PA")]["value"]), ("ok", "50"))
+        # El traslado cuenta como tercera parte: (1 + 2 + 2) de 9
+        self.assertEqual(rows[("3", "D")]["value"], "55.6")
+        self.assertEqual(self.status("/?dif=2"), 200)
+
+    def test_missing_data_is_nc(self):
+        def strip(data):
+            for attempt in data["escenario1"]["attempts"]:
+                attempt["solutionPercent"] = -1
+            data["escenario2"].pop("attempts", None)
+            data["escenario4"]["placements"] = data["escenario4"]["placements"][:1]
+        rows = self.save(strip)
+        for key in (("1", "PA"), ("2", "D"), ("4", "D")):
+            self.assertEqual((rows[key]["state"], rows[key]["value"]), ("NC", ""), key)
+
+    def test_booleans_and_order(self):
+        def booleans(data):
+            for event in data["escenario4"]["placements"]:
+                event["correct"] = bool(event["correct"])
+            data["escenario4"]["placements"].reverse()
+        rows = self.save(booleans)
+        self.assertEqual([rows[("4", p)]["value"] for p in ("D", "TD", "RP")], ["100", "66.7", "50"])
+
+    def test_continuity(self):
+        def jump(data):
+            base = data["escenario4"]["placements"][0]
+            data["escenario4"]["placements"] = [dict(base, seq=60 + i, socket=s, correct=0,
+                                                     timestamp=f"2026-11-20T15:06:{30 + i}.000Z")
+                                                for i, s in enumerate("abab")]
+        # Dos receptáculos en cuatro tramos
+        self.assertEqual(self.save(jump)[("4", "D")]["value"], "50")
+
+    def test_partial_is_shown_with_its_progress(self):
+        def cut(data):
+            data["escenario3"].update(completed=False, timedOut=True, endReason="timedOut")
+            data["escenario3"]["attempts"] = data["escenario3"]["attempts"][-1:]
+            data["escenario3"]["attempts"][0]["phaseCompleted"] = 1
+        row = self.save(cut)[("3", "RP")]
+        self.assertEqual((row["value"], row["partial"], row["progressDone"], row["progressTotal"]),
+                         ("100", "1", "1", "2"))
+        self.assertIn("1 de 2 tipos de objeto", self.client.get("/sesiones/0101_7_F1F1F", headers=BROWSER).get_data(as_text=True))
+        self.assertIn("1 parcial", self.client.get("/?dif=1", headers=BROWSER).get_data(as_text=True))
+
+    def test_technical_interruption_stays_out_of_the_group(self):
+        self.save()
+
+        def closed(data):
+            data.update(pin="0102", sessionId=8, endReason="appClosed")
+            data["escenario4"].update(completed=False, endReason="appClosed")
+            for event in data["escenario4"]["placements"]:
+                event["correct"] = 0
+        self.save(closed, "0102_8_F1F1F.json")
+        rows = {r["indicator"]: r for r in self.rows("resumen") if r["code"] == "E4J2"}
+        mean = rows["Toma de decisiones · promedio de los individuales"]
+        self.assertEqual((mean["value"], mean["sessions"]), ("66.7", "1"))
+
+    def test_not_started(self):
+        rows = self.save(lambda data: data["escenario2"].update(started=False))
+        self.assertEqual((rows[("2", "TD")]["state"], rows[("2", "TD")]["value"]), ("notStarted", ""))
 
 
 if __name__ == "__main__":

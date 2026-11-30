@@ -387,7 +387,7 @@ descargas**. En PIN se pueden poner varios, comodines y descartes: `0101 02* -00
 
 ### Las métricas
 
-Son las del documento «Métricas por escenario de CODEA2» (19/10/2026) que salen del JSON, y
+Son las del documento «Métricas por escenario de CODEA2» (29/11/2026) que salen del JSON, y
 **solo esas**. Se calculan solas con cada sesión que llega: no hay que rellenar nada para verlas.
 Las reglas están en `codea2/metrics.py`, una función por métrica:
 
@@ -398,6 +398,8 @@ Las reglas están en `codea2/metrics.py`, una función por métrica:
 | E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · fallos (F, PF) · fallos por motivo y contadores de error | `attempts[].solved`, `failReason`, `failedAttempts`, contadores `error…` |
 | E2A · E2B · E2C | Decisiones (N) · elecciones incorrectas (F, PF) · primer acierto por módulo (A de M) | `selections[]`, `wrongSelections`, `modulesRequired` |
 | E3A · E3B · E3C | Ejecuciones y primera resolución (N, K) · cambios del plan (C) · ajuste de repeticiones (d = `repetitions − remaining`) | `attempts[]`, `itemsRequired` |
+| E1J2 · E2J2 · E3J2 · E4J2 | Indicador de desempeño por pilar (**provisional**) | los mismos, `attempts[]` del escenario 2 y `solutionPercent` |
+| E1J · E2J · E3J · E4J | Distribución automática de registros por pilar (D, TD, PA, RP) | `attempts[]`, `selections[]`, `placements[]` |
 | E4A · E4B · E4C | Colocaciones (N) · colocaciones incorrectas (F, PF) · primer acierto por receptáculo (A de M) | `placements[]`, `wrongPlacements`, `socketsRequired` |
 
 - La unidad es una sesión en un escenario; las dificultades no se mezclan.
@@ -431,6 +433,32 @@ Las reglas están en `codea2/metrics.py`, una función por métrica:
   anteriores), E2 son los tres módulos y E4 se deduce de quien completó el nivel.
 - Si el recorte mezcla versiones de la aplicación (`appVersion`), Métricas lo avisa y la tabla
   `resumen` las lista en `appVersions`.
+- **E1J2 a E4J2 · Indicador de desempeño por pilar** (reglas J2.0, en `codea2/indicators.py`). **Provisional:
+  propuesta propia, pendiente de que la apruebe el equipo docente.** Es lo que enseña *Métricas*. Cada
+  pilar va de 0 a 100 % por separado:
+
+  | | Descomposición | Toma de decisiones | P. algorítmico | Patrones |
+  |---|---|---|---|---|
+  | E1 | partes del plan (orientar, desplazar, abrir) en cada secuencia | no aplica | media de `solutionPercent` | no aplica |
+  | E2 | módulos reparados en su primer *Probar* | 100 − E2B | no aplica | no aplica |
+  | E3 | partes bien resueltas por ejecución: objeto, repeticiones y (intermedia) traslado | no aplica | media de `solutionPercent`, solo intermedia | E3C |
+  | E4 | receptáculos / tramos seguidos | 100 − E4B | no aplica | E4C |
+
+  - «No aplica» no es 0 %; sin datos, NC. Un escenario sin completar es **parcial** y se enseña con su
+    avance. En los promedios entran las sesiones con resultado final, las mismas de MC1.
+  - La descomposición es una aproximación: el documento dice que el JSON no la registra. En E2 y E3
+    se apoya en los mismos aciertos que TD y RP, así que no son independientes del todo.
+- **E1J a E4J · Distribución por pilar** (solo en las descargas, tabla `pilares_j1`) (documento del 29/11/2026, reglas J1.0, en
+  `codea2/pillars.py`): P = 100 × S / N, con N los registros clasificables del escenario. E1: 100 % PA.
+  E2: 100 % TD. E3: PA = 100 − 50R/N y RP = 50R/N (R = ejecuciones con `repetitions` > 1). E4: 50 % TD
+  y 50 % RP. Sin registros, **NC**. **No mide dominio ni acierto**, solo el tipo de registro: en E1, E2
+  y E4 el reparto es constante, y D vale siempre 0 %.
+  - Adaptación al visor: el documento pide `solved` y `correct` como enteros 0/1; el visor los escribe
+    `true`/`false` y se aceptan las dos formas (la columna `booleans` los cuenta). Un `selected` que
+    no viene se lee como 1 (entre el 06/10/2026 y el formato 1 no se escribía).
+  - Los posibles duplicados (entradas idénticas o con el mismo `seq`) se señalan pero cuentan, como pide el documento: el N de J puede ser mayor
+    que el de E1A–E4C, que descartan los `seq` repetidos.
+  - Los cuatro porcentajes suman 100,0: las décimas sobrantes van a los mayores restos.
 - **Los perfiles de los pilares (E1P–E4P, registros O1–O4) no están en el panel:** son observación
   del docente y se llevan por fuera. Se unen con estas métricas por `participant` y `file`.
 
@@ -476,6 +504,8 @@ Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave
 | `sesiones` | sesión: participante, supervisor, comentario, fechas y exclusión |
 | `eventos` | ejecución, selección o colocación, en el orden en que se cuenta, con su resultado y si entra en N |
 | `unidades` | sesión y módulo (escenario 2) o receptáculo (escenario 4): N, F, PF y primer acierto |
+| `pilares` | sesión, escenario y pilar: el indicador J2.0 (provisional), con numerador, denominador y si es parcial, NA o NC |
+| `pilares_j1` | sesión y escenario: E1J–E4J con S, N, R, cobertura, entradas no clasificables y posibles duplicados |
 | `avisos` | aviso de integridad (sección 8) |
 | `diccionario` | métrica y columna de cada tabla, con lo que mide |
 

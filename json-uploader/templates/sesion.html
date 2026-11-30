@@ -130,6 +130,10 @@
       <li title="{{ DEFINITIONS[meta.short ~ 'B'].rule }}"><span>{{ meta.short }}B · F de N</span>{{ m.F }} de {{ m.N }} · {{ value(m.PF, ' %') }}</li>
       <li title="{{ DEFINITIONS[meta.short ~ 'C'].rule }}"><span>{{ meta.short }}C · A de M</span>{{ m.A }} de {{ m.M }} · {{ value(m.P1, ' %') }}{% if m.required %} · cobertura {{ m.M }} de {{ m.required }}{% endif %}</li>
       {% endif %}
+      {% set j = m.performance %}
+      {% if j %}
+      <li title="{{ DEFINITIONS[meta.short ~ 'J2'].rule }} Indicador provisional: no prueba por sí solo el dominio."><span>{{ meta.short }}J2 · desempeño por pilar</span>{% for p, name in PILLARS.items() if p in j['values'] %}{{ name|lower }} {% if j['values'][p] is not none %}{{ ('%.1f'|format(j['values'][p]))|replace('.', ',') }} %{% else %}NC{% endif %}{{ ' · ' if not loop.last }}{% endfor %}{% if j.partial %} <span class="status neutral">parcial{% if j.progress %}: {{ j.progress[0] }} de {{ j.progress[1] }} {{ j.progress[2] }}{% endif %}</span>{% endif %}</li>
+      {% endif %}
       {% if m.consistent is not none %}
       <li title="Control de consistencia (sección 8.4)"><span>F frente al contador</span>{% if m.consistent %}coincide ({{ m.control }}){% else %}<span class="status warn">no coincide: el contador vale {{ m.control }}</span>{% endif %}</li>
       {% endif %}

@@ -6,7 +6,7 @@ como 0/1 y lo que no aplica o no se puede calcular queda vacío, nunca a cero.
 
 from dataclasses import dataclass
 
-from . import metrics, people
+from . import indicators, metrics, people, pillars
 from .metrics import DEFINITIONS
 from .model import DIFFICULTIES, SCENARIOS, ZONE, as_float, as_int
 
@@ -188,8 +188,25 @@ _ANALYSIS = (
     *(Column(f"fail_{key}", "int", f"E1C: ejecuciones fallidas con failReason = {key}. Vacío si el JSON no trae "
                                    "failReason") for key in (*metrics.FAIL_REASONS, "unknown")),
     *(Column(c, "int", f"E1C, E3C y contraste · {COUNTER_DOCS[c]}. Vacío si el JSON no lo trae") for c in _COUNTERS),
+    *(Column(f"J2_{p}", "float", f"E1J2–E4J2 (provisional): indicador de desempeño de {name.lower()}, de 0 a 100. "
+                                 "Vacío si no aplica o no hay datos: la tabla pilares lo distingue")
+      for p, name in pillars.PILLARS.items()),
+    Column("J2_partial", "flag", "1 si el escenario no se completó: J2 sale de lo que llegó a hacer"),
+    Column("J_N", "int", "E1J–E4J: registros clasificables. El detalle está en la tabla pilares_j1"),
+    *(Column(f"J_{p}", "float", f"E1J–E4J: % de registros asignados a {name.lower()}. No mide dominio ni acierto. "
+                                "Vacío es NC") for p, name in pillars.PILLARS.items()),
     Column("issueCodes", "text", "Avisos de integridad de este escenario, separados por espacios"),
 )
+
+
+def _pillar_shares(found):
+    shares = (found or {}).get("P") or {}
+    return {f"J_{p}": shares.get(p) for p in pillars.PILLARS}
+
+
+def _performance(found):
+    values = (found or {}).get("values") or {}
+    return {f"J2_{p}": values.get(p) for p in pillars.PILLARS}
 
 
 def analysis_table(runs):
@@ -225,6 +242,10 @@ def analysis_table(runs):
                 "optimal": m["optimal"],
                 **{f"fail_{key}": (m["reasons"] or {}).get(key) for key in (*metrics.FAIL_REASONS, "unknown")},
                 **m["counters"],
+                **_performance(m["performance"]),
+                "J2_partial": m["performance"]["partial"] if m["performance"] else None,
+                "J_N": (m["pillars"] or {}).get("N"),
+                **_pillar_shares(m["pillars"]),
                 "issueCodes": " ".join(i.code for i in run.issues if i.scenario == number),
             })
     return Table("analisis", "Análisis",
@@ -294,6 +315,22 @@ def summary_rows(runs):
                 add("E3B", "Pares evaluables", s["C"]["pairs"], sessions=s["started"])
                 add("E3B", "Pares excluidos", s["C"]["excluded"], sessions=s["started"])
                 _stat_rows(add, "E3A", "Ejecuciones sin resolución registrada", s["unsolved"])
+            for p, j2 in s["performance"]["pillars"].items():
+                if j2 is None:
+                    continue  # no aplica
+                name, code = pillars.PILLARS[p], f"E{number}J2"
+                add(code, f"{name} · promedio de los individuales", j2["mean"], sessions=j2["sessions"], unit="%")
+                add(code, f"{name} · global", j2["global"], j2["part"], j2["whole"], j2["sessions"], "%")
+            add(f"E{number}J2", "Sesiones parciales", s["performance"]["partial"],
+                whole=s["performance"]["sessions"], sessions=s["performance"]["sessions"])
+            j, code = s["pillars"], f"E{number}J"
+            for p, name in pillars.PILLARS.items():
+                add(code, f"{name} · promedio de los individuales", (j["mean"] or {}).get(p),
+                    sessions=j["sessions"], unit="%")
+                add(code, f"{name} · global ΣS/ΣN", (j["global"] or {}).get(p), float(j["S"][p]), j["N"],
+                    j["sessions"], "%")
+            add(code, "Cobertura de clasificación", j["coverage"], j["N"], j["candidates"],
+                j["sessions"] + j["without"], "%")
             for key, stats in s["counters"].items():
                 if stats["n"]:
                     code = ("interacción" if key.startswith("chips") else "contexto" if number == 3
@@ -311,7 +348,7 @@ def summary_table(runs):
         Column("code", "text", "Métrica del documento"),
         Column("indicator", "text", "Indicador del resumen"),
         Column("value", "float", "Valor. Vacío si no hay datos para calcularlo"),
-        Column("numerator", "int", "Numerador del porcentaje, si lo es"),
+        Column("numerator", "float", "Numerador del porcentaje, si lo es. En E1J–E4J y E1J2–E4J2 puede llevar fracciones"),
         Column("denominator", "int", "Denominador del porcentaje, si lo es"),
         Column("sessions", "int", "Sesiones que entran en el indicador"),
         Column("unit", "text", "Unidad del valor: %, s o vacía para conteos"),
@@ -411,6 +448,93 @@ def units_table(runs):
                  columns, tuple(rows))
 
 
+# ── Pilares: J2.0 (una fila por sesión, escenario y pilar) y J1.0 ─────────────
+
+def pillars_table(runs):
+    columns = (
+        *KEYS,
+        Column("participant", "text", "Código del estudiante"),
+        Column("scenario", "int", "Escenario (1 a 4). No se juntan escenarios"),
+        Column("scenarioName", "text", "Actividad del escenario"),
+        Column("pillar", "text", "D, TD, PA o RP"),
+        Column("pillarName", "text", "Nombre del pilar"),
+        Column("rules", "text", "Versión de las reglas. J2.0 es provisional, pendiente de aprobación"),
+        Column("state", "text", "ok; NA: las reglas no evalúan ese pilar ahí; NC: se evalúa, pero faltan datos; "
+                                "notStarted: escenario no iniciado"),
+        Column("value", "float", "Indicador de desempeño, de 0 a 100: part / whole × 100, con un decimal. No prueba "
+                                 "por sí solo el dominio del pilar"),
+        Column("part", "float", "Numerador"),
+        Column("whole", "int", "Denominador"),
+        Column("partial", "flag", "1 si el escenario no se completó"),
+        Column("progressDone", "int", "En un parcial, lo que llegó a resolver"),
+        Column("progressTotal", "int", "En un parcial, lo que pedía el escenario"),
+        Column("G_excluded", "text", "Por qué no entra en los promedios de grupo (igual que MC1)"),
+        Column("how", "text", "Cómo se calcula ese pilar en ese escenario"),
+    )
+    rows = []
+    for run in runs:
+        for number in SCENARIOS:
+            m = metrics.measure(run, number)
+            found = m["performance"]
+            allowed = indicators.applies(number, run.difficulty)
+            for p, name in pillars.PILLARS.items():
+                row = {**_keys(run), "participant": run.person.get("participant", ""), "scenario": number,
+                       "scenarioName": SCENARIOS[number].name, "pillar": p, "pillarName": name,
+                       "rules": indicators.RULES, "state": "NA", "G_excluded": m["G_why"]}
+                if p in allowed:
+                    row["how"] = indicators.HOW[number, p]
+                    row["state"] = "notStarted"
+                if p in allowed and found:
+                    value, (part, whole) = found["values"][p], found["parts"][p]
+                    row.update(state="NC" if value is None else "ok", value=value, part=float(part), whole=whole,
+                               partial=found["partial"])
+                    if found["progress"]:
+                        row.update(progressDone=found["progress"][0], progressTotal=found["progress"][1])
+                rows.append(row)
+    return Table("pilares", "Pilares", "El indicador de desempeño por pilar (E1J2 a E4J2, provisional): una fila por "
+                                       "sesión, escenario y pilar.", columns, tuple(rows))
+
+
+def distribution_table(runs):
+    columns = (
+        *KEYS,
+        Column("participant", "text", "Código del estudiante"),
+        Column("scenario", "int", "Escenario (1 a 4). No se juntan escenarios"),
+        Column("scenarioName", "text", "Actividad del escenario"),
+        Column("rules", "text", "Versión de las reglas. Se aceptan true/false como 1/0"),
+        Column("started", "flag", "1 si el JSON trae started = true; si no, el escenario no se procesa"),
+        Column("listMissing", "flag", "1 si falta la lista de eventos"),
+        Column("received", "int", "Entradas recibidas"),
+        Column("deselected", "int", "Deselecciones excluidas (E2)"),
+        Column("invalid", "int", "Entradas que no se pueden clasificar"),
+        Column("N", "int", "Registros clasificables"),
+        Column("coverage", "float", "N / (received − deselected) × 100. Vacío es NC"),
+        Column("duplicates", "int", "Entradas idénticas a otra anterior o con su mismo seq: se señalan y siguen contando"),
+        Column("booleans", "int", "Registros cuyo solved o correct vino como true/false"),
+        Column("R", "int", "E3J: registros con repetitions > 1"),
+        *(Column(f"S_{p}", "float", f"Unidades asignadas a {name.lower()}") for p, name in pillars.PILLARS.items()),
+        *(Column(f"J_{p}", "float", f"% de registros asignados a {name.lower()}: 100 × S / N, con un decimal y los "
+                                    "cuatro sumando 100. No mide dominio ni acierto. Vacío es NC")
+          for p, name in pillars.PILLARS.items()),
+    )
+    rows = []
+    for run in runs:
+        for number in SCENARIOS:
+            found = metrics.measure(run, number)["pillars"]
+            row = {**_keys(run), "participant": run.person.get("participant", ""), "scenario": number,
+                   "scenarioName": SCENARIOS[number].name, "rules": pillars.RULES, "started": found is not None}
+            if found is not None:
+                row.update({key: found[key] for key in ("received", "deselected", "invalid", "N", "coverage",
+                                                        "duplicates", "booleans")},
+                           listMissing=found["missing"], R=found["repeated"] if number == 3 else None,
+                           **{f"S_{p}": float(found["S"][p]) for p in pillars.PILLARS},
+                           **_pillar_shares(found))
+            rows.append(row)
+    return Table("pilares_j1", "Pilares J1.0", "La distribución automática de registros por pilar (E1J a E4J): qué parte de "
+                                       "los registros se asigna a cada uno. No mide dominio.",
+                 columns, tuple(rows))
+
+
 # ── Avisos y diccionario ──────────────────────────────────────────────────────
 
 def issues_table(runs):
@@ -443,7 +567,8 @@ def dictionary_table(tables):
                  columns, tuple(rows))
 
 
-BUILDERS = (analysis_table, summary_table, sessions_table, events_table, units_table, issues_table)
+BUILDERS = (analysis_table, summary_table, sessions_table, events_table, units_table, pillars_table,
+            distribution_table, issues_table)
 
 
 def build_tables(runs):

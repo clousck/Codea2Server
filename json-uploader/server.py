@@ -18,7 +18,7 @@ from flask import (Flask, Response, abort, flash, redirect, render_template, req
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.utils import secure_filename
 
-from codea2 import exports, metrics, people, tables
+from codea2 import exports, indicators, metrics, people, pillars, tables
 from codea2.dataset import Dataset
 from codea2.model import DIFFICULTIES, SCENARIOS, ZONE, Filters
 from codea2.store import ALLOWED_EXTENSIONS, Store
@@ -597,6 +597,8 @@ def _template_globals():
         "DEFINITIONS": metrics.DEFINITIONS,
         "metric_cards": metrics.cards,
         "FAIL_REASONS": metrics.FAIL_REASONS,
+        "PILLARS": pillars.PILLARS,
+        "PILLAR_HOW": indicators.HOW,
         "zone_name": getattr(ZONE, "key", None) or str(ZONE),
         # El recorte viaja en la URL: las páginas sin recorte propio lo conservan en los enlaces
         "filters": Filters.from_args(request.args),
