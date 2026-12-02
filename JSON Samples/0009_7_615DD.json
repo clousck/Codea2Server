@@ -1,0 +1,485 @@
+﻿{
+    "formatVersion": 1,
+    "appVersion": "1.0.0",
+    "pin": "0009",
+    "deviceId": "615DD",
+    "sessionId": 7,
+    "difficulty": 2,
+    "startedUtc": "2026-11-18T10:38:03.9771660Z",
+    "endedUtc": "2026-11-18T10:42:42.5956810Z",
+    "endReason": "completed",
+    "totalSeconds": 278.6184997558594,
+    "escenario1": {
+        "started": true,
+        "completed": true,
+        "timedOut": false,
+        "endReason": "completed",
+        "startedUtc": "2026-11-18T10:38:18.8986570Z",
+        "challengeStartedUtc": "2026-11-18T10:38:41.7315700Z",
+        "endedUtc": "2026-11-18T10:39:07.1853250Z",
+        "totalSeconds": 25.453754425048829,
+        "pausedSeconds": 0.0,
+        "pauses": [],
+        "failedAttempts": 0,
+        "blocksGrabbed": 11,
+        "blocksConnected": 11,
+        "blockResets": 0,
+        "errorCollisionBot": 0,
+        "errorInvalidUse": 0,
+        "attempts": [
+            {
+                "seq": 1,
+                "sequence": [
+                    "Girar Derecha",
+                    "Avanzar",
+                    "Girar Izquierda",
+                    "Avanzar 2",
+                    "Girar Izquierda",
+                    "Avanzar 2",
+                    "Girar Izquierda",
+                    "Avanzar",
+                    "Girar Derecha",
+                    "Avanzar 2",
+                    "Usar"
+                ],
+                "solved": true,
+                "failReason": "",
+                "solutionPercent": 100.0,
+                "durationSeconds": 18.454601287841798,
+                "timestamp": "2026-11-18T10:39:00.1861710Z"
+            }
+        ]
+    },
+    "escenario2": {
+        "started": true,
+        "completed": true,
+        "timedOut": false,
+        "endReason": "completed",
+        "startedUtc": "2026-11-18T10:39:16.5908900Z",
+        "challengeStartedUtc": "2026-11-18T10:39:16.5921430Z",
+        "endedUtc": "2026-11-18T10:40:11.6977350Z",
+        "totalSeconds": 55.1055908203125,
+        "pausedSeconds": 0.0,
+        "pauses": [],
+        "failedAttempts": 3,
+        "wrongSelections": 6,
+        "modulesRequired": [
+            "enfriamiento",
+            "generadores",
+            "motores"
+        ],
+        "selections": [
+            {
+                "seq": 2,
+                "module": "enfriamiento",
+                "option": "Agregar combustible",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 21.317533493041993,
+                "timestamp": "2026-11-18T10:39:37.9096760Z"
+            },
+            {
+                "seq": 4,
+                "module": "enfriamiento",
+                "option": "Agregar agua",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 3.9336578845977785,
+                "timestamp": "2026-11-18T10:39:41.8433340Z"
+            },
+            {
+                "seq": 5,
+                "module": "enfriamiento",
+                "option": "Agregar combustible",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 0.44306299090385439,
+                "timestamp": "2026-11-18T10:39:42.2863970Z"
+            },
+            {
+                "seq": 7,
+                "module": "enfriamiento",
+                "option": "Agregar agua",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 1.5990819931030274,
+                "timestamp": "2026-11-18T10:39:43.8854790Z"
+            },
+            {
+                "seq": 8,
+                "module": "enfriamiento",
+                "option": "Cargar la batería",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 0.47127801179885867,
+                "timestamp": "2026-11-18T10:39:44.3567570Z"
+            },
+            {
+                "seq": 9,
+                "module": "enfriamiento",
+                "option": "Agregar combustible",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 0.44397398829460146,
+                "timestamp": "2026-11-18T10:39:44.8007310Z"
+            },
+            {
+                "seq": 10,
+                "module": "enfriamiento",
+                "option": "Agregar agua",
+                "selected": 0,
+                "correct": true,
+                "durationSeconds": 0.33439600467681887,
+                "timestamp": "2026-11-18T10:39:45.1351270Z"
+            },
+            {
+                "seq": 11,
+                "module": "enfriamiento",
+                "option": "Encender el ventilador",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 0.2638629972934723,
+                "timestamp": "2026-11-18T10:39:45.3989900Z"
+            },
+            {
+                "seq": 12,
+                "module": "enfriamiento",
+                "option": "Encender el ventilador",
+                "selected": 0,
+                "correct": true,
+                "durationSeconds": 1.235164999961853,
+                "timestamp": "2026-11-18T10:39:46.6341550Z"
+            },
+            {
+                "seq": 14,
+                "module": "enfriamiento",
+                "option": "Agregar combustible",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 1.4857749938964844,
+                "timestamp": "2026-11-18T10:39:48.1199300Z"
+            },
+            {
+                "seq": 15,
+                "module": "enfriamiento",
+                "option": "Cargar la batería",
+                "selected": 1,
+                "correct": false,
+                "durationSeconds": 0.541638970375061,
+                "timestamp": "2026-11-18T10:39:48.6615690Z"
+            },
+            {
+                "seq": 16,
+                "module": "enfriamiento",
+                "option": "Encender el ventilador",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 0.3888149857521057,
+                "timestamp": "2026-11-18T10:39:49.0503840Z"
+            },
+            {
+                "seq": 17,
+                "module": "enfriamiento",
+                "option": "Encender el ventilador",
+                "selected": 0,
+                "correct": true,
+                "durationSeconds": 0.7501490116119385,
+                "timestamp": "2026-11-18T10:39:49.8005330Z"
+            },
+            {
+                "seq": 18,
+                "module": "enfriamiento",
+                "option": "Cargar la batería",
+                "selected": 0,
+                "correct": false,
+                "durationSeconds": 0.37375500798225405,
+                "timestamp": "2026-11-18T10:39:50.1742880Z"
+            },
+            {
+                "seq": 19,
+                "module": "enfriamiento",
+                "option": "Agregar combustible",
+                "selected": 0,
+                "correct": false,
+                "durationSeconds": 0.9025139808654785,
+                "timestamp": "2026-11-18T10:39:51.0768020Z"
+            },
+            {
+                "seq": 20,
+                "module": "enfriamiento",
+                "option": "Agregar agua",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 3.372411012649536,
+                "timestamp": "2026-11-18T10:39:54.4492130Z"
+            },
+            {
+                "seq": 21,
+                "module": "enfriamiento",
+                "option": "Encender el ventilador",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 0.5716400146484375,
+                "timestamp": "2026-11-18T10:39:55.0208530Z"
+            },
+            {
+                "seq": 23,
+                "module": "generadores",
+                "option": "Cargar la batería",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 6.351613998413086,
+                "timestamp": "2026-11-18T10:40:01.3724670Z"
+            },
+            {
+                "seq": 24,
+                "module": "generadores",
+                "option": "Reparar circuitos eléctricos",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 0.4227840006351471,
+                "timestamp": "2026-11-18T10:40:01.7952510Z"
+            },
+            {
+                "seq": 26,
+                "module": "motores",
+                "option": "Agregar combustible",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 9.219836235046387,
+                "timestamp": "2026-11-18T10:40:11.0150870Z"
+            },
+            {
+                "seq": 27,
+                "module": "motores",
+                "option": "Agregar aceite",
+                "selected": 1,
+                "correct": true,
+                "durationSeconds": 0.33362600207328799,
+                "timestamp": "2026-11-18T10:40:11.3487130Z"
+            }
+        ],
+        "attempts": [
+            {
+                "seq": 3,
+                "module": "enfriamiento",
+                "selection": [
+                    "Agregar combustible"
+                ],
+                "correctSelected": 0,
+                "wrongSelected": 1,
+                "solved": false,
+                "solutionPercent": 0.0,
+                "durationSeconds": 23.283451080322267,
+                "timestamp": "2026-11-18T10:39:39.8755950Z"
+            },
+            {
+                "seq": 6,
+                "module": "enfriamiento",
+                "selection": [
+                    "Agregar combustible",
+                    "Agregar agua"
+                ],
+                "correctSelected": 1,
+                "wrongSelected": 1,
+                "solved": false,
+                "solutionPercent": 33.33333206176758,
+                "durationSeconds": 3.0184590816497804,
+                "timestamp": "2026-11-18T10:39:42.8940540Z"
+            },
+            {
+                "seq": 13,
+                "module": "enfriamiento",
+                "selection": [
+                    "Agregar combustible",
+                    "Cargar la batería"
+                ],
+                "correctSelected": 0,
+                "wrongSelected": 2,
+                "solved": false,
+                "solutionPercent": 0.0,
+                "durationSeconds": 4.268500804901123,
+                "timestamp": "2026-11-18T10:39:47.1625550Z"
+            },
+            {
+                "seq": 22,
+                "module": "enfriamiento",
+                "selection": [
+                    "Encender el ventilador",
+                    "Agregar agua"
+                ],
+                "correctSelected": 2,
+                "wrongSelected": 0,
+                "solved": true,
+                "solutionPercent": 100.0,
+                "durationSeconds": 8.292183876037598,
+                "timestamp": "2026-11-18T10:39:55.4547390Z"
+            },
+            {
+                "seq": 25,
+                "module": "generadores",
+                "selection": [
+                    "Cargar la batería",
+                    "Reparar circuitos eléctricos"
+                ],
+                "correctSelected": 2,
+                "wrongSelected": 0,
+                "solved": true,
+                "solutionPercent": 100.0,
+                "durationSeconds": 6.726663112640381,
+                "timestamp": "2026-11-18T10:40:02.1814020Z"
+            },
+            {
+                "seq": 28,
+                "module": "motores",
+                "selection": [
+                    "Agregar combustible",
+                    "Agregar aceite"
+                ],
+                "correctSelected": 2,
+                "wrongSelected": 0,
+                "solved": true,
+                "solutionPercent": 100.0,
+                "durationSeconds": 9.514511108398438,
+                "timestamp": "2026-11-18T10:40:11.6959130Z"
+            }
+        ]
+    },
+    "escenario3": {
+        "started": true,
+        "completed": true,
+        "timedOut": false,
+        "endReason": "completed",
+        "startedUtc": "2026-11-18T10:40:25.4282490Z",
+        "challengeStartedUtc": "2026-11-18T10:40:58.6837660Z",
+        "endedUtc": "2026-11-18T10:41:41.7097190Z",
+        "totalSeconds": 43.02595138549805,
+        "pausedSeconds": 0.0,
+        "pauses": [],
+        "blocksGrabbed": 12,
+        "blocksConnected": 6,
+        "errorInvalidCommand": 0,
+        "errorCollisionBot": 0,
+        "itemsRequired": [
+            {
+                "itemType": "Barril",
+                "count": 3
+            },
+            {
+                "itemType": "Caja",
+                "count": 7
+            }
+        ],
+        "attempts": [
+            {
+                "seq": 29,
+                "sequence": [
+                    "Recoger",
+                    "Girar Derecha",
+                    "Soltar",
+                    "Girar Izquierda"
+                ],
+                "repetitions": 7,
+                "itemType": "Caja",
+                "remaining": 7,
+                "moved": 7,
+                "phaseCompleted": 1,
+                "solved": false,
+                "solutionPercent": 100.0,
+                "durationSeconds": 10.03018856048584,
+                "timestamp": "2026-11-18T10:41:08.7139550Z"
+            },
+            {
+                "seq": 30,
+                "sequence": [
+                    "Recoger",
+                    "Girar Izquierda",
+                    "Soltar",
+                    "Girar Derecha"
+                ],
+                "repetitions": 3,
+                "itemType": "Barril",
+                "remaining": 3,
+                "moved": 3,
+                "phaseCompleted": 1,
+                "solved": true,
+                "solutionPercent": 100.0,
+                "durationSeconds": 26.41310691833496,
+                "timestamp": "2026-11-18T10:41:35.1270610Z"
+            }
+        ]
+    },
+    "escenario4": {
+        "started": true,
+        "completed": true,
+        "timedOut": false,
+        "endReason": "completed",
+        "startedUtc": "2026-11-18T10:41:52.9991870Z",
+        "challengeStartedUtc": "2026-11-18T10:42:06.8143840Z",
+        "endedUtc": "2026-11-18T10:42:34.0095900Z",
+        "totalSeconds": 27.195205688476564,
+        "pausedSeconds": 0.0,
+        "pauses": [],
+        "chipsGrabbed": 6,
+        "chipsReleased": 6,
+        "wrongPlacements": 0,
+        "socketsRequired": [
+            "1_Y",
+            "2_A",
+            "3_C",
+            "4_H",
+            "5_A",
+            "6_Y"
+        ],
+        "placements": [
+            {
+                "seq": 31,
+                "socket": "1_Y",
+                "chip": "Y",
+                "correct": true,
+                "durationSeconds": 6.130609035491943,
+                "timestamp": "2026-11-18T10:42:12.9449930Z"
+            },
+            {
+                "seq": 32,
+                "socket": "2_A",
+                "chip": "A",
+                "correct": true,
+                "durationSeconds": 2.129154920578003,
+                "timestamp": "2026-11-18T10:42:15.0741480Z"
+            },
+            {
+                "seq": 33,
+                "socket": "3_C",
+                "chip": "C",
+                "correct": true,
+                "durationSeconds": 1.5281790494918824,
+                "timestamp": "2026-11-18T10:42:16.6023270Z"
+            },
+            {
+                "seq": 34,
+                "socket": "4_H",
+                "chip": "H",
+                "correct": true,
+                "durationSeconds": 6.597174167633057,
+                "timestamp": "2026-11-18T10:42:23.1995010Z"
+            },
+            {
+                "seq": 35,
+                "socket": "6_Y",
+                "chip": "Y",
+                "correct": true,
+                "durationSeconds": 7.994793891906738,
+                "timestamp": "2026-11-18T10:42:31.1942950Z"
+            },
+            {
+                "seq": 36,
+                "socket": "5_A",
+                "chip": "A",
+                "correct": true,
+                "durationSeconds": 2.8104329109191896,
+                "timestamp": "2026-11-18T10:42:34.0047280Z"
+            }
+        ]
+    }
+}
