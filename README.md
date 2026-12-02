@@ -375,92 +375,68 @@ sirve para subir y no para leer.
 
 | Página | Qué hay |
 |---|---|
-| **Métricas** | La página principal. Por escenario: MC1 logro final, MC2 tiempo registrado y sus tres métricas (E1A–E4C), siempre con numerador, denominador, cobertura y exclusiones, el desglose por módulo o receptáculo y la tabla sesión por sesión. Una sola dificultad cada vez |
+| **Métricas** | La página principal. Por escenario: MC1–MC3, sus métricas (E1A–E4C, E2D–E2F, E3Q, E3D) y el indicador vinculado a los pilares, con numerador, denominador, completos y parciales por separado, el desglose por módulo o receptáculo y la tabla sesión por sesión. Una dificultad y una versión cada vez |
 | **Sesiones** | Una fila por partida, ordenable y con buscador, con participante, supervisor y comentario. Desde aquí se excluye una sesión del análisis |
 | **Detalle de una sesión** | Participante, supervisor y comentario; avisos de integridad; por escenario, sus métricas, los contadores de la aplicación y los eventos en el orden en que se cuentan; JSON original |
 | **Datos** | Las tablas, con vista previa, diccionario de columnas y descarga |
 | **Archivos** | Lo que hay en `uploads/` y su estado. Subida a mano de los JSON sacados del visor por cable |
 | **Personas** | Supervisores y la lista de estudiantes: el PIN es el código del estudiante. Alta de varios a la vez, lista para imprimir y PIN de sesiones que no están en la lista. Solo con la sesión iniciada, también con el panel público |
 
-Los filtros de arriba (fechas, dificultad, PIN) valen para todo lo que hay debajo **y para las
+Los filtros de arriba (fechas, dificultad, versión, PIN) valen para todo lo que hay debajo **y para las
 descargas**. En PIN se pueden poner varios, comodines y descartes: `0101 02* -0000`.
 
 ### Las métricas
 
-Son las del documento «Métricas por escenario de CODEA2» (29/11/2026) que salen del JSON, y
-**solo esas**. Se calculan solas con cada sesión que llega: no hay que rellenar nada para verlas.
-Las reglas están en `codea2/metrics.py`, una función por métrica:
+Son las de «Métricas de desempeño por escenario de CODEA2. Fórmulas, variables y ejemplos de
+cálculo» (01/12/2026), para el JSON del formato 1. **Todas se calculan solas** con cada sesión que
+llega: no hay que rellenar nada. Las reglas están en `codea2/metrics.py`.
 
-| Código | Métrica | Del JSON |
+| Código | Métrica | Fórmula |
 |---|---|---|
-| MC1 | Logro final y % de finalización | `started`, `completed`, `timedOut` |
-| MC2 | Tiempo registrado | `totalSeconds` |
-| E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · fallos (F, PF) · fallos por motivo y contadores de error | `attempts[].solved`, `failReason`, `failedAttempts`, contadores `error…` |
-| E2A · E2B · E2C | Decisiones (N) · elecciones incorrectas (F, PF) · primer acierto por módulo (A de M) | `selections[]`, `wrongSelections`, `modulesRequired` |
-| E3A · E3B · E3C | Ejecuciones y primera resolución (N, K) · cambios del plan (C) · ajuste de repeticiones (d = `repetitions − remaining`) | `attempts[]`, `itemsRequired` |
-| E1J2 · E2J2 · E3J2 · E4J2 | Indicador de desempeño por pilar (**provisional**) | los mismos, `attempts[]` del escenario 2 y `solutionPercent` |
-| E1J · E2J · E3J · E4J | Distribución automática de registros por pilar (D, TD, PA, RP) | `attempts[]`, `selections[]`, `placements[]` |
-| E4A · E4B · E4C | Colocaciones (N) · colocaciones incorrectas (F, PF) · primer acierto por receptáculo (A de M) | `placements[]`, `wrongPlacements`, `socketsRequired` |
+| MC1 | Finalización del escenario | PG = 100 × C / S |
+| MC2 | Tiempo registrado | `totalSeconds`; Tmin = t / 60 |
+| MC3 | Cobertura de la actividad (E2 y E4) | Pcob = 100 × Mobs / Mreq, con `modulesRequired` / `socketsRequired` |
+| E1A · E1B · E1C | Ejecuciones y primera resolución (N, K) · exactitud y fallos (PA, PF) · `errorCollisionBot` y `errorInvalidUse` | PA = 100 × A / N; PF = 100 × F / N |
+| E2A · E2B · E2C | Selecciones efectivas (Nsel) · exactitud y error · primer acierto por módulo | P1 = 100 × A1 / M |
+| E2D · E2E · E2F | Probar resueltos · módulos resueltos en su primer Probar · módulos requeridos resueltos | Ppr = 100 × Apr / Npr; Ppr1 = 100 × Apr1 / Mpr; Pmod = 100 × Rmod / Mreq |
+| E3A · E3B · E3C | Ejecuciones y primera resolución · cambios del plan (C) · `errorCollisionBot` y `errorInvalidCommand` | C = suma de d por par |
+| E3Q · E3D | Calidad de la primera ejecución editable (`solutionPercent`) · fases requeridas completadas | Q = q1; Pfase = 100 × Rfase / Hreq |
+| E4A · E4B · E4C | Colocaciones evaluables · exactitud y error · primer acierto por receptáculo | P1 = 100 × A1 / M |
 
-- La unidad es una sesión en un escenario; las dificultades no se mezclan.
-- Lo que no se puede calcular queda **sin dato**, nunca en cero (K de quien no resuelve, un
-  porcentaje sin denominador, C sin pares evaluables).
-- Los eventos se cuentan en orden de `seq`. Un `seq` repetido es el mismo evento escrito dos veces
-  (`duplicado_tecnico`) y cuenta una vez; si la hora retrocede al seguir el `seq`, salta
-  `orden_distinto`. Sin `seq` (JSON anteriores) se ordenan por `timestamp`, con el orden del JSON
-  como desempate.
-- Los porcentajes se redondean a un decimal. Para un grupo se dan de dos maneras: el promedio de
-  los porcentajes de cada sesión y el global (ΣF/ΣN), que pesa más a quien genera más eventos.
-- **MC1** sale de `endReason`: `completed` es G = 1; `timedOut` y `abandoned`, G = 0; `appClosed`
-  (interrupción técnica) y un escenario sin `endReason` (sin cierre confirmado) quedan fuera del
-  denominador, igual que los no iniciados. En los JSON anteriores al formato 1, una sesión cerrada
-  con el escenario a medias cuenta como no completado.
-- **MC2** solo usa el tiempo de escenarios completados cuyo cronómetro no tiene avisos
-  (`evento_antes`, `evento_despues`, `tiempo_distinto`, `tiempo_incoherente`, `duracion_mayor`). El
-  registrado se conserva siempre en `recordedSeconds`. Una pausa (`pausa`, de `pausedSeconds`) no
-  lo invalida. En el formato 1 se comprueba que `totalSeconds ≈ endedUtc − challengeStartedUtc −
-  pausedSeconds` (margen de 1 s) y los eventos se comparan con el inicio del reto
-  (`challengeStartedUtc`), no con el de la sala.
+**Pilares (sección 9).** Cada escenario tiene un indicador, que es el de una métrica ya definida:
+IPA1 = PA de E1B (pensamiento algorítmico), ITD2 = PA de E2B (toma de decisiones), IPA3 = Q de E3Q
+(pensamiento algorítmico) e IC4 = PA de E4B (toma de decisiones y reconocimiento de patrones, un único
+indicador compartido). La descomposición es **NM** en los cuatro: las partes requeridas las da el
+juego. Los pilares sin indicador en un escenario también son NM. Se leen por escenario: no se suman
+ni se promedian entre escenarios.
+
+Reglas de la sección 3, aplicadas solas:
+
+- La unidad es una sesión en un escenario y una dificultad. *Métricas* no mezcla dificultades ni
+  versiones de la aplicación: si hay varias, entra por la que más sesiones tiene y deja elegir.
+- Solo `true`/`false` y `1`/`0` son resultados interpretables. Un texto o un nulo no se convierten.
+- Una copia con el mismo `seq` y el mismo contenido cuenta una vez (`duplicado_tecnico`). El mismo
+  `seq` con otro contenido es un conflicto (`conflicto_seq`) y deja NC las métricas de esa lista.
+- Se ordena por `timestamp`. Si el orden por `seq` cambiaría una primera respuesta (K, E2C, E2E,
+  E3Q, E4C), ese indicador queda NC. Un resultado que falta antes de la primera respuesta no se
+  salta: K es NC, y un módulo o receptáculo cuya primera acción no tiene resultado queda sin
+  puntuación inicial.
+- En el formato 1, un `selected` ausente o inválido no es una selección efectiva.
+- Cada fracción guarda numerador y denominador. Sin denominador, **NC**; una lista o un contador
+  ausentes no son cero. **NA** es una parte prefijada (E3Q en dificultad básica). **NM**, lo que el
+  JSON no mide.
+- Los escenarios **completos** y los **parciales** se informan por separado. MC1 cuenta 1 si se
+  completó y 0 si terminó válidamente sin completar (`timedOut`, `abandoned`); `appClosed` es una
+  interrupción técnica y se informa aparte, como los no iniciados.
+- MC2 es `totalSeconds` tal cual. Los avisos del cronómetro (`evento_antes`, `tiempo_incoherente`,
+  `duracion_mayor`…) acompañan al tiempo, pero no lo quitan ni lo corrigen.
+- `solutionPercent` ya va de 0 a 100: no se multiplica ni se reconstruye.
 - F se contrasta con el contador de la aplicación (`failedAttempts`, `wrongSelections`,
-  `wrongPlacements`): si no coinciden se conservan los dos y salta el aviso `contador`.
-- **E1C** cuenta las ejecuciones fallidas por `failReason` (colisión, uso inválido, secuencia
-  incompleta, otro) y muestra aparte los contadores `errorCollisionBot` y `errorInvalidUse`.
-- En el escenario 3 no hay tasa de fallos: `solved = 0` es una ejecución sin resolución registrada.
-  **E3C · Ajuste de repeticiones** (aprobado el 17/11/2026): d = `repetitions − remaining` en cada
-  ejecución con tipo de objeto; se informan las ejecuciones ajustadas (d = 0), la mediana de |d| y
-  si la resolución fue óptima (una ejecución por tipo de `itemsRequired`, todas con d = 0).
-- La cobertura de E2C y E4C se mide frente a `modulesRequired` y `socketsRequired`. Sin ellos (JSON
-  anteriores), E2 son los tres módulos y E4 se deduce de quien completó el nivel.
-- Si el recorte mezcla versiones de la aplicación (`appVersion`), Métricas lo avisa y la tabla
-  `resumen` las lista en `appVersions`.
-- **E1J2 a E4J2 · Indicador de desempeño por pilar** (reglas J2.0, en `codea2/indicators.py`). **Provisional:
-  propuesta propia, pendiente de que la apruebe el equipo docente.** Es lo que enseña *Métricas*. Cada
-  pilar va de 0 a 100 % por separado:
-
-  | | Descomposición | Toma de decisiones | P. algorítmico | Patrones |
-  |---|---|---|---|---|
-  | E1 | partes del plan (orientar, desplazar, abrir) en cada secuencia | no aplica | media de `solutionPercent` | no aplica |
-  | E2 | módulos reparados en su primer *Probar* | 100 − E2B | no aplica | no aplica |
-  | E3 | partes bien resueltas por ejecución: objeto, repeticiones y (intermedia) traslado | no aplica | media de `solutionPercent`, solo intermedia | E3C |
-  | E4 | receptáculos / tramos seguidos | 100 − E4B | no aplica | E4C |
-
-  - «No aplica» no es 0 %; sin datos, NC. Un escenario sin completar es **parcial** y se enseña con su
-    avance. En los promedios entran las sesiones con resultado final, las mismas de MC1.
-  - La descomposición es una aproximación: el documento dice que el JSON no la registra. En E2 y E3
-    se apoya en los mismos aciertos que TD y RP, así que no son independientes del todo.
-- **E1J a E4J · Distribución por pilar** (solo en las descargas, tabla `pilares_j1`) (documento del 29/11/2026, reglas J1.0, en
-  `codea2/pillars.py`): P = 100 × S / N, con N los registros clasificables del escenario. E1: 100 % PA.
-  E2: 100 % TD. E3: PA = 100 − 50R/N y RP = 50R/N (R = ejecuciones con `repetitions` > 1). E4: 50 % TD
-  y 50 % RP. Sin registros, **NC**. **No mide dominio ni acierto**, solo el tipo de registro: en E1, E2
-  y E4 el reparto es constante, y D vale siempre 0 %.
-  - Adaptación al visor: el documento pide `solved` y `correct` como enteros 0/1; el visor los escribe
-    `true`/`false` y se aceptan las dos formas (la columna `booleans` los cuenta). Un `selected` que
-    no viene se lee como 1 (entre el 06/10/2026 y el formato 1 no se escribía).
-  - Los posibles duplicados (entradas idénticas o con el mismo `seq`) se señalan pero cuentan, como pide el documento: el N de J puede ser mayor
-    que el de E1A–E4C, que descartan los `seq` repetidos.
-  - Los cuatro porcentajes suman 100,0: las décimas sobrantes van a los mayores restos.
-- **Los perfiles de los pilares (E1P–E4P, registros O1–O4) no están en el panel:** son observación
-  del docente y se llevan por fuera. Se unen con estas métricas por `participant` y `file`.
+  `wrongPlacements`; en E2D, `failedAttempts` del escenario 2) y se conservan las dos cifras.
+- Para un grupo, cada porcentaje se da de dos maneras: el promedio de los porcentajes de cada sesión
+  y el global con todos los eventos sumados.
+- **Los perfiles observados por el docente (E1P–E4P) no están en el panel.** Se unen con estas
+  métricas por `participant` y `file`.
 
 ### Estudiantes, supervisores y comentario
 
@@ -499,13 +475,12 @@ Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave
 
 | Tabla | Una fila por… |
 |---|---|
-| `analisis` | sesión y escenario, con participante, supervisor, comentario, todas las métricas (G, tiempo validado, N, K, F, PF, A, M, P1, C), los contadores de la aplicación y por qué se excluye lo excluido. **La tabla para el estudio** (sección 9.1) |
-| `resumen` | dificultad, escenario e indicador: finalización, medianas y rangos, porcentajes de grupo de las dos maneras y consistencia de contadores (sección 9.2) |
+| `analisis` | sesión y escenario, con participante, supervisor, comentario, estado (completo o parcial), todas las métricas con numerador, denominador, porcentaje y estado NA/NM/NC, y los contadores de la aplicación. **La tabla para el estudio** (sección 11) |
+| `pilares` | sesión, escenario y pilar: IPA1, ITD2, IPA3 o IC4 con su valor, o NA, NM o NC (sección 9) |
+| `resumen` | dificultad, versión, escenario e indicador, con completos y parciales por separado: finalización, medianas y rangos, porcentajes de grupo de las dos maneras y consistencia de contadores |
 | `sesiones` | sesión: participante, supervisor, comentario, fechas y exclusión |
-| `eventos` | ejecución, selección o colocación, en el orden en que se cuenta, con su resultado y si entra en N |
+| `eventos` | ejecución, selección o colocación, en el orden en que se cuenta, con su resultado, si entra en N y las copias o conflictos de `seq` |
 | `unidades` | sesión y módulo (escenario 2) o receptáculo (escenario 4): N, F, PF y primer acierto |
-| `pilares` | sesión, escenario y pilar: el indicador J2.0 (provisional), con numerador, denominador y si es parcial, NA o NC |
-| `pilares_j1` | sesión y escenario: E1J–E4J con S, N, R, cobertura, entradas no clasificables y posibles duplicados |
 | `avisos` | aviso de integridad (sección 8) |
 | `diccionario` | métrica y columna de cada tabla, con lo que mide |
 
@@ -515,7 +490,8 @@ Llevan `file`, `pin`, `deviceId`, `sessionId` y `difficulty`. `file` es la clave
 - Los tiempos van en segundos, redondeados a milésimas.
 - `pin` es texto. Para Excel, descargar el **.xlsx**: al abrir un CSV, Excel convierte `0101` en `101`.
 - **La recolección válida empieza con el formato 1** (`formatVersion: 1` en la raíz; el contrato
-  está en el prompt del 17/11/2026 y la muestra sintética en `json-uploader/tests/fixtures/0101_7_F1F1F.json`).
+  está en el prompt del 17/11/2026; la sesión real de referencia es `JSON Samples/0009_7_615DD.json` y la
+  muestra sintética para los casos límite, `json-uploader/tests/fixtures/0101_7_F1F1F.json`).
   Los JSON anteriores se ven en el panel, pero no entran en el análisis salvo con
   `ANALYZE_OLD_FORMAT=1`. Lo que un formato no trae queda vacío.
 
@@ -549,12 +525,13 @@ por sesión. Son avisos, no errores: nada se corrige por suposición.
 | `sin_motivo_cierre` | Formato 1: la sesión o un escenario sin `endReason` válido |
 | `evento_antes` | Un evento anterior al inicio del reto (`challengeStartedUtc` o, sin él, el de la sala): `totalSeconds` se queda corto |
 | `pausa` | El reto estuvo en pausa (`pausedSeconds` o, sin él, el reloj supera a `totalSeconds` en más de 2 s). Solo informa: el tiempo sigue valiendo para MC2 |
-| `tiempo_incoherente` | Formato 1: `totalSeconds` no cuadra con `endedUtc − challengeStartedUtc − pausedSeconds`. El tiempo queda fuera de MC2 |
-| `tiempo_distinto` | `totalSeconds` supera al reloj en más de 2 s: el cronómetro contó tiempo que no pasó. El tiempo queda fuera de MC2 |
-| `duracion_mayor` | Un evento con `durationSeconds` mayor que el `totalSeconds` de su escenario. El tiempo queda fuera de MC2 hasta comprobar qué mide cada cronómetro |
-| `evento_despues` | Un evento posterior al fin de su escenario. El tiempo queda fuera de MC2 |
-| `duplicado_tecnico` | Formato 1: un `seq` repetido, que cuenta una vez. Sin `seq`: dos eventos idénticos con menos de 0,5 s, que siguen contando |
-| `orden_distinto` | Formato 1: la hora retrocede al seguir el orden de `seq` |
+| `tiempo_incoherente` | Formato 1: `totalSeconds` no cuadra con `endedUtc − challengeStartedUtc − pausedSeconds`. Acompaña a MC2; no lo quita |
+| `tiempo_distinto` | `totalSeconds` supera al reloj en más de 2 s: el cronómetro contó tiempo que no pasó. Acompaña a MC2; no lo quita |
+| `duracion_mayor` | Un evento con `durationSeconds` mayor que el `totalSeconds` de su escenario. Acompaña a MC2; no lo quita |
+| `evento_despues` | Un evento posterior al fin de su escenario. Acompaña a MC2; no lo quita |
+| `duplicado_tecnico` | Formato 1: una copia con el mismo `seq` y el mismo contenido, que cuenta una vez. Sin `seq`: dos eventos idénticos con menos de 0,5 s, que siguen contando |
+| `conflicto_seq` | Formato 1: el mismo `seq` con otro contenido. Las métricas de esa lista quedan NC |
+| `orden_distinto` | Formato 1: la hora retrocede al seguir el orden de `seq`. Si cambia una primera respuesta, ese indicador queda NC |
 | `sin_motivo_fallo` | Formato 1: una ejecución del escenario 1 con `solved = 0` sin `failReason` |
 | `visor_parado` | El reloj de la sesión supera en más de un minuto a su `totalSeconds` |
 | `sin_tipo` | Ejecución del escenario 3 sin `itemType`: sus pares quedan fuera de E3B |

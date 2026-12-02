@@ -16,6 +16,16 @@
       {% endfor %}
     </select>
   </label>
+  {% if app_versions is defined and (app_versions|length > 1 or filters.version is not none) %}
+  <label title="appVersion. Las versiones no se mezclan en Métricas">Versión
+    <select name="version">
+      <option value="__todas__"{% if filters.version is none %} selected{% endif %}>Todas</option>
+      {% for v in app_versions %}
+      <option value="{{ v }}"{% if filters.version == v %} selected{% endif %}>{{ v or 'sin versión' }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endif %}
   <label>PIN
     <input type="search" name="pin" value="{{ filters.pin }}" placeholder="0101  01*  -0000"
            title="Uno o varios PIN separados por espacios. Con * se admite cualquier final; con un guion delante, se descartan.">

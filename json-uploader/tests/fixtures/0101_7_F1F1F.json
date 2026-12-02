@@ -90,7 +90,7 @@
       {"seq": 15, "socket": "triangulo_circulo", "chip": "triangulo_circulo", "correct": 1, "durationSeconds": 10.0,
        "timestamp": "2026-11-20T15:06:40.000Z"},
       {"seq": 15, "socket": "triangulo_circulo", "chip": "triangulo_circulo", "correct": 1, "durationSeconds": 10.0,
-       "timestamp": "2026-11-20T15:06:40.200Z"},
+       "timestamp": "2026-11-20T15:06:40.000Z"},
       {"seq": 16, "socket": "cuadrado_rombo", "chip": "cuadrado_rombo", "correct": 1, "durationSeconds": 10.0,
        "timestamp": "2026-11-20T15:06:50.000Z"},
       {"seq": 17, "socket": "cuadrado_trianguloinv", "chip": "circulo_rombo", "correct": 0, "durationSeconds": 10.0,

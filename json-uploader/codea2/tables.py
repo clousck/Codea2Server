@@ -6,7 +6,7 @@ como 0/1 y lo que no aplica o no se puede calcular queda vacío, nunca a cero.
 
 from dataclasses import dataclass
 
-from . import indicators, metrics, people, pillars
+from . import metrics, people
 from .metrics import DEFINITIONS
 from .model import DIFFICULTIES, SCENARIOS, ZONE, as_float, as_int
 
@@ -53,7 +53,8 @@ PERSON = (
 )
 
 COUNTER_DOCS = {
-    "failedAttempts": "intentos fallidos que registró la aplicación",
+    "failedAttempts": "fallos que registró la aplicación: ejecuciones sin resolver (escenario 1) o Probar sin "
+                      "resolver (escenario 2)",
     "errorCollisionBot": "errores por colisión",
     "errorIncompleteSequence": "errores por secuencia incompleta (solo en los JSON anteriores al 06/10/2026)",
     "errorInvalidCommand": "errores por comando inválido. En el escenario 1, solo en los JSON anteriores al "
@@ -145,68 +146,80 @@ def sessions_table(runs):
                  columns, tuple(rows))
 
 
-# ── Análisis: una fila por sesión y escenario (sección 9.1) ───────────────────
+# ── Análisis: una fila por sesión y escenario (sección 11) ────────────────────
+
+def _fraction_columns(code, part, whole, extra=""):
+    name = DEFINITIONS[code].name
+    return (Column(f"{code}_{part}", "int", f"{code} · {name}: numerador {part}{extra}"),
+            Column(f"{code}_{whole}", "int", f"{code}: denominador {whole}"),
+            Column(f"{code}_pct", "float", f"{code}: 100 × {part} / {whole}, con un decimal. Vacío si NC"),
+            Column(f"{code}_status", "text", f"{code}: NA, NM o NC y el motivo si no hay porcentaje"))
+
 
 _ANALYSIS = (
     Column("scenario", "int", "Escenario (1 a 4)"),
     Column("scenarioName", "text", "Actividad del escenario"),
+    Column("state", "text", "completo, parcial o no iniciado (regla 7)"),
     Column("started", "flag", "1 si llegó a iniciarse"),
     Column("completed", "flag", "1 si se completó"),
     Column("timedOut", "flag", "1 si la sala agotó su tiempo. Vacío en los JSON que no lo traen"),
-    Column("endReason", "text", "Cierre del escenario (formato 1): notStarted, completed, timedOut, abandoned o "
-                                "appClosed"),
-    Column("pausedSeconds", "float", "Segundos de pausa del reto (formato 1). El cronómetro no los cuenta"),
-    Column("G", "int", "MC1 · Logro: 1 si completó, 0 si no. Vacío si no es evaluable"),
-    Column("G_excluded", "text", "MC1 · Por qué no es evaluable: no iniciado o sin cierre confirmado"),
-    Column("seconds", "float", "MC2 · totalSeconds validado, en segundos. Vacío si no se puede usar"),
-    Column("minutes", "float", "MC2 · El mismo tiempo en minutos (segundos / 60)"),
-    Column("recordedSeconds", "float", "totalSeconds tal como lo registró la aplicación, se use o no en MC2"),
-    Column("time_excluded", "text", "MC2 · Por qué el tiempo no entra: no completado, tiempo agotado o sin validar"),
-    Column("N", "int", "E1A, E3A: ejecuciones con solved 0 o 1 · E2A: selecciones con selected = 1 y correct 0 o 1 · "
-                       "E4A: colocaciones con correct 0 o 1"),
-    Column("K", "int", "E1A, E3A: posición de la primera ejecución con solved = 1. Vacío si no la hubo"),
-    Column("F", "int", "E1B: ejecuciones con solved = 0 · E2B: selecciones incorrectas · E4B: colocaciones "
-                       "incorrectas. Vacío en el escenario 3"),
-    Column("PF", "float", "E1B, E2B, E4B: F / N × 100, con un decimal"),
-    Column("controlMatches", "flag", "1 si F coincide con el contador de la aplicación (failedAttempts, "
-                                     "wrongSelections o wrongPlacements); vacío si el JSON no lo trae"),
+    Column("endReason", "text", "Cierre del escenario: notStarted, completed, timedOut, abandoned o appClosed"),
+    Column("G", "int", "MC1 · Logro: 1 si completó, 0 si terminó válidamente sin completar. Vacío si no es interpretable"),
+    Column("G_status", "text", "MC1: por qué no hay logro (no iniciado, interrupción técnica, sin cierre confirmado)"),
+    Column("seconds", "float", "MC2 · totalSeconds del escenario, en segundos"),
+    Column("minutes", "float", "MC2 · Tmin = seconds / 60"),
+    Column("pausedSeconds", "float", "Segundos de pausa registrados. No se restan de totalSeconds"),
+    Column("timeFlags", "text", "Avisos del cronómetro: contexto de MC2, no lo corrigen"),
+    *_fraction_columns("MC3", "Mobs", "Mreq"),
+    Column("foreign", "text", "MC3: módulos o receptáculos ajenos a la lista de requeridos (incidencia)"),
+    Column("N", "int", "E1A, E3A: ejecuciones con solved 0 o 1 · E4A: colocaciones con correct 0 o 1"),
+    Column("K", "int", "E1A, E3A: posición de la primera ejecución resuelta. Vacío si no la hubo o es NC"),
+    Column("K_status", "text", "E1A, E3A: sin resolución o NC y su motivo"),
+    *_fraction_columns("E1B", "A", "N", " (ejecuciones resueltas)"),
+    Column("E1B_F", "int", "E1B: ejecuciones no resueltas"),
+    Column("E1B_PF", "float", "E1B: porcentaje de fallos, 100 × F / N"),
+    Column("Nsel", "int", "E2A: selecciones efectivas (selected = 1)"),
+    Column("deselections", "int", "E2: desmarcaciones (selected = 0). Contexto, no cuentan"),
+    Column("unreadableSelected", "int", "E2: entradas con selected ausente o inválido. No cuentan"),
+    *_fraction_columns("E2B", "A", "N", " (selecciones efectivas correctas)"),
+    Column("E2B_F", "int", "E2B: selecciones efectivas incorrectas"),
+    Column("E2B_PF", "float", "E2B: porcentaje de error"),
+    *_fraction_columns("E2C", "A1", "M"),
+    *_fraction_columns("E2D", "Apr", "Npr"),
+    Column("E2D_F", "int", "E2D: Probar no resueltos (Fpr)"),
+    *_fraction_columns("E2E", "Apr1", "Mpr"),
+    *_fraction_columns("E2F", "Rmod", "Mreq"),
     Column("unsolved", "int", "E3A: ejecuciones sin resolución registrada (solved = 0). No es una tasa de fallos"),
-    Column("A", "int", "E2C, E4C: módulos o receptáculos cuya primera decisión fue correcta"),
-    Column("M", "int", "E2C, E4C: módulos o receptáculos con una primera decisión evaluable (cobertura)"),
-    Column("required", "int", "E2C, E4C: módulos o receptáculos que pide la versión (modulesRequired, "
-                              "socketsRequired). En E2, 3 si el JSON no lo trae"),
-    Column("P1", "float", "E2C, E4C: A / M × 100, con un decimal"),
-    Column("C", "int", "E3B: pares de ejecuciones consecutivas con algún cambio de secuencia, repeticiones u objeto"),
-    Column("pairsEvaluable", "int", "E3B: pares consecutivos con los tres datos completos"),
-    Column("pairsExcluded", "int", "E3B: pares excluidos por algún dato vacío (p. ej. itemType)"),
-    Column("adjusted", "int", "E3C: ejecuciones con repetitions = remaining (d = 0)"),
-    Column("adjustEvaluable", "int", "E3C: ejecuciones con tipo de objeto y remaining válido"),
-    Column("adjustPct", "float", "E3C: adjusted / adjustEvaluable × 100, con un decimal"),
-    Column("adjustMedian", "float", "E3C: mediana de |repetitions − remaining|"),
-    Column("optimal", "flag", "E3C: 1 si resolvió con una ejecución por tipo de itemsRequired, todas con d = 0. "
-                              "Vacío sin itemsRequired o sin completar"),
-    *(Column(f"fail_{key}", "int", f"E1C: ejecuciones fallidas con failReason = {key}. Vacío si el JSON no trae "
-                                   "failReason") for key in (*metrics.FAIL_REASONS, "unknown")),
-    *(Column(c, "int", f"E1C, E3C y contraste · {COUNTER_DOCS[c]}. Vacío si el JSON no lo trae") for c in _COUNTERS),
-    *(Column(f"J2_{p}", "float", f"E1J2–E4J2 (provisional): indicador de desempeño de {name.lower()}, de 0 a 100. "
-                                 "Vacío si no aplica o no hay datos: la tabla pilares lo distingue")
-      for p, name in pillars.PILLARS.items()),
-    Column("J2_partial", "flag", "1 si el escenario no se completó: J2 sale de lo que llegó a hacer"),
-    Column("J_N", "int", "E1J–E4J: registros clasificables. El detalle está en la tabla pilares_j1"),
-    *(Column(f"J_{p}", "float", f"E1J–E4J: % de registros asignados a {name.lower()}. No mide dominio ni acierto. "
-                                "Vacío es NC") for p, name in pillars.PILLARS.items()),
+    Column("C", "int", "E3B: pares consecutivos comparables con algún cambio de plan"),
+    Column("C_status", "text", "E3B: NC si no hay pares comparables"),
+    Column("pairsEvaluable", "int", "E3B: pares consecutivos comparables"),
+    Column("pairsExcluded", "int", "E3B: pares con algún dato vacío"),
+    Column("Q", "float", "E3Q: solutionPercent de la primera ejecución editable (0 a 100)"),
+    Column("Q_status", "text", "E3Q: NA en dificultad básica (parte prefijada); NC y el motivo"),
+    *_fraction_columns("E3D", "Rfase", "Hreq"),
+    *_fraction_columns("E4B", "A", "N", " (colocaciones correctas)"),
+    Column("E4B_F", "int", "E4B: colocaciones incorrectas"),
+    Column("E4B_PF", "float", "E4B: porcentaje de error"),
+    *_fraction_columns("E4C", "A1", "M"),
+    Column("controlMatches", "flag", "1 si F coincide con el contador de la aplicación (failedAttempts, wrongSelections "
+                                     "o wrongPlacements); vacío si el JSON no lo trae"),
+    Column("testsControlMatches", "flag", "E2D: 1 si Fpr coincide con failedAttempts del escenario 2"),
+    *(Column(c, "int", f"Contador de la aplicación · {COUNTER_DOCS[c]}. Vacío si el JSON no lo trae") for c in _COUNTERS),
+    Column("duplicates", "int", "Copias con el mismo seq y contenido: cuentan una vez"),
+    Column("conflicts", "int", "seq repetidos con otro contenido: las métricas de esa lista quedan NC"),
     Column("issueCodes", "text", "Avisos de integridad de este escenario, separados por espacios"),
 )
 
-
-def _pillar_shares(found):
-    shares = (found or {}).get("P") or {}
-    return {f"J_{p}": shares.get(p) for p in pillars.PILLARS}
+_BLOCK = {1: "E1", 2: "E2", 3: "E3", 4: "E4"}
 
 
-def _performance(found):
-    values = (found or {}).get("values") or {}
-    return {f"J2_{p}": values.get(p) for p in pillars.PILLARS}
+def _fraction_values(m, code):
+    found = m["fr"].get(code)
+    if not found or code[:2] not in ("MC", _BLOCK[m["number"]]):
+        return {}
+    part, whole = metrics.FRACTIONS[code]
+    return {f"{code}_{part}": found["part"], f"{code}_{whole}": found["whole"], f"{code}_pct": found["pct"],
+            f"{code}_status": found["why"]}
 
 
 def analysis_table(runs):
@@ -214,153 +227,155 @@ def analysis_table(runs):
     for run in runs:
         for number in SCENARIOS:
             m = metrics.measure(run, number)
-            seconds = m["seconds"]
-            rows.append({
+            v, fr = m["values"], m["fr"]
+            row = {
                 **_keys(run), **_person(run),
-                "scenario": number,
-                "scenarioName": m["meta"].name,
-                "started": m["started"],
-                "completed": m["completed"],
-                "timedOut": m["timedOut"],
-                "endReason": m["endReason"],
-                "pausedSeconds": m["pausedSeconds"],
-                "G": m["G"],
-                "G_excluded": m["G_why"],
-                "seconds": seconds,
-                "minutes": seconds / 60 if seconds is not None else None,
-                "recordedSeconds": m["recorded"],
-                "time_excluded": m["time_why"],
-                **{key: m[key] for key in ("N", "K", "F", "PF", "unsolved", "A", "M", "P1", "C")},
-                "controlMatches": m["consistent"],
-                "pairsEvaluable": m["pairs"],
-                "pairsExcluded": m["pairsExcluded"],
-                "required": m["required"],
-                "adjusted": m["adjusted"],
-                "adjustEvaluable": m["adjustEvaluable"],
-                "adjustPct": m["adjustShare"],
-                "adjustMedian": m["adjustMedian"],
-                "optimal": m["optimal"],
-                **{f"fail_{key}": (m["reasons"] or {}).get(key) for key in (*metrics.FAIL_REASONS, "unknown")},
+                "scenario": number, "scenarioName": m["meta"].name, "state": m["state"],
+                "started": m["started"], "completed": m["completed"], "timedOut": m["timedOut"],
+                "endReason": m["endReason"], "G": m["G"], "G_status": m["G_why"],
+                "seconds": m["seconds"], "minutes": m["seconds"] / 60 if m["seconds"] is not None else None,
+                "pausedSeconds": m["pausedSeconds"], "timeFlags": "; ".join(m["time_flags"]),
+                "foreign": " ".join(m["foreign"]),
+                "N": v.get("N"), "K": v.get("K"), "K_status": m.get("why_K", ""),
+                "Nsel": v.get("Nsel"), "deselections": m.get("deselections"),
+                "unreadableSelected": m.get("unreadable_selected"),
+                "unsolved": v.get("unsolved"), "C": v.get("C"), "C_status": m.get("why_C", ""),
+                "pairsEvaluable": m.get("pairs"), "pairsExcluded": m.get("pairsExcluded"),
+                "Q": v.get("Q"), "Q_status": m.get("why_Q", ""),
                 **m["counters"],
-                **_performance(m["performance"]),
-                "J2_partial": m["performance"]["partial"] if m["performance"] else None,
-                "J_N": (m["pillars"] or {}).get("N"),
-                **_pillar_shares(m["pillars"]),
+                "duplicates": m["duplicates"], "conflicts": m["conflicts"],
                 "issueCodes": " ".join(i.code for i in run.issues if i.scenario == number),
-            })
+            }
+            for code in metrics.FRACTIONS:
+                row.update(_fraction_values(m, code))
+            for code in ("E1B", "E2B", "E4B"):
+                if code in fr and code[:2] == _BLOCK[number]:
+                    row[f"{code}_F"], row[f"{code}_PF"] = fr[code].get("fail"), fr[code].get("pf")
+                    row["controlMatches"] = fr[code].get("matches")
+            if "E2D" in fr and number == 2:
+                row["E2D_F"], row["testsControlMatches"] = fr["E2D"].get("fail"), fr["E2D"].get("matches")
+            rows.append(row)
     return Table("analisis", "Análisis",
-                 "Una fila por sesión y escenario con todas las métricas del documento (sección 9.1).",
+                 "Una fila por sesión y escenario con todas las métricas del documento del 01/12/2026: conteos, "
+                 "numeradores, denominadores, porcentajes y el estado NA, NM o NC de lo que no tiene valor.",
                  (*KEYS, *PERSON, *_ANALYSIS), tuple(rows))
 
 
-# ── Resumen: una fila por dificultad, escenario e indicador (sección 9.2) ─────
+# ── Pilares: una fila por sesión, escenario y pilar (sección 9) ───────────────
 
-def _stat_rows(add, code, label, stats, unit=""):
+def pillars_table(runs):
+    columns = (
+        *KEYS,
+        Column("participant", "text", "Código del estudiante"),
+        Column("scenario", "int", "Escenario (1 a 4)"),
+        Column("scenarioName", "text", "Actividad del escenario"),
+        Column("state", "text", "completo, parcial o no iniciado"),
+        Column("pillar", "text", "D, TD, PA o RP"),
+        Column("pillarName", "text", "Nombre del pilar"),
+        Column("indicator", "text", "IPA1, ITD2, IPA3 o IC4. Vacío si el pilar no tiene indicador en el escenario"),
+        Column("source", "text", "La métrica de la que sale el indicador (E1B, E2B, E3Q o E4B)"),
+        Column("value", "float", "Porcentaje de 0 a 100. Vacío si NA, NM o NC"),
+        Column("status", "text", "NA, NM o NC y el motivo"),
+        Column("shared", "flag", "1 si es el indicador compartido de E4 (IC4): un único dato, no dos puntuaciones"),
+    )
+    rows = []
+    for run in runs:
+        for number in SCENARIOS:
+            m = metrics.measure(run, number)
+            code, source, _, _ = metrics.PILLAR_INDICATORS[number]
+            for pillar, name in metrics.PILLARS.items():
+                found = m["pillars"][pillar]
+                rows.append({**_keys(run), "participant": run.person.get("participant", ""), "scenario": number,
+                             "scenarioName": m["meta"].name, "state": m["state"], "pillar": pillar, "pillarName": name,
+                             "indicator": found["code"], "source": source if found["code"] else "",
+                             "value": found["value"], "status": found["why"], "shared": found["shared"]})
+    return Table("pilares", "Pilares",
+                 "Los porcentajes de desempeño vinculados a los pilares (sección 9): IPA1 = PA de E1B, ITD2 = PA de "
+                 "E2B, IPA3 = Q de E3Q, IC4 = PA de E4B. La descomposición es NM. No se suman ni se promedian entre "
+                 "escenarios.", columns, tuple(rows))
+
+
+# ── Resumen: una fila por dificultad, versión, escenario e indicador ──────────
+
+def _stat_rows(add, code, label, stats, unit="", state="completos"):
     for key, name in (("median", "mediana"), ("min", "mínimo"), ("max", "máximo")):
-        add(code, f"{label} · {name}", stats[key], sessions=stats["n"], unit=unit)
+        add(code, f"{label} · {name}", stats[key], sessions=stats["n"], unit=unit, state=state)
 
 
 def summary_rows(runs):
-    """El resumen de cada escenario por dificultad, en formato largo."""
+    """El resumen de cada escenario por dificultad y versión, en formato largo (sección 11)."""
     rows = []
-    for difficulty in sorted({r.difficulty for r in runs if r.difficulty in DIFFICULTIES}):
-        group = [r for r in runs if r.difficulty == difficulty]
-        versions = ", ".join(sorted({r.app_version or "sin versión" for r in group}))
+    groups = sorted({(r.difficulty, r.app_version) for r in runs if r.difficulty in DIFFICULTIES})
+    for difficulty, version in groups:
+        group = [r for r in runs if r.difficulty == difficulty and r.app_version == version]
         for number in SCENARIOS:
             s = metrics.summary(group, number)
 
-            def add(code, indicator, value, part=None, whole=None, sessions=None, unit=""):
-                rows.append({"difficulty": difficulty, "scenario": number, "scenarioName": s["meta"].name,
-                             "code": code, "indicator": indicator, "value": value, "numerator": part,
-                             "denominator": whole, "sessions": sessions, "unit": unit, "appVersions": versions})
+            def add(code, indicator, value, part=None, whole=None, sessions=None, unit="", state="completos"):
+                rows.append({"difficulty": difficulty, "appVersion": version, "scenario": number,
+                             "scenarioName": s["meta"].name, "state": state, "code": code, "indicator": indicator,
+                             "value": value, "numerator": part, "denominator": whole, "sessions": sessions,
+                             "unit": unit})
 
             mc1 = s["MC1"]
-            add("MC1", "Porcentaje de finalización (PG)", mc1["PG"], mc1["C"], mc1["n"], mc1["n"], "%")
-            add("MC1", "Sesiones excluidas", sum(mc1["excluded"].values()), sessions=s["sessions"])
-            _stat_rows(add, "MC2", "Tiempo validado", s["MC2"], "s")
-            first = s["codes"][2]
-            _stat_rows(add, first, "N", s["N"])
-            if "K" in s:
-                _stat_rows(add, first, "K", s["K"])
-                add(first, "K · promedio de los disponibles", s["K"]["mean"], sessions=s["K"]["n"])
-                add(first, "Sesiones sin K", s["K"]["without"], sessions=s["started"])
-            if "F" in s:
-                code = s["codes"][3]
-                add(code, "PF · promedio de los individuales", s["F"]["mean"], sessions=s["F"]["sessions"], unit="%")
-                add(code, "PF · global ΣF/ΣN", s["F"]["global"], s["F"]["part"], s["F"]["whole"],
-                    s["F"]["sessions"], "%")
-                c = s["consistency"]
-                add(code, f"F coincide con {c['control']}", c["match"], whole=c["checked"], sessions=c["checked"])
-            if "P1" in s:
-                code = s["codes"][4]
-                add(code, "P1 · promedio de los individuales", s["P1"]["mean"], sessions=s["P1"]["sessions"], unit="%")
-                add(code, "P1 · global ΣA/ΣM", s["P1"]["global"], s["P1"]["part"], s["P1"]["whole"],
-                    s["P1"]["sessions"], "%")
-                add(code, "Sesiones con cobertura completa", s["P1"]["full"], whole=s["started"],
-                    sessions=s["started"])
-            if "reasons" in s and s["reasons"]["sessions"]:
-                for key, label in (*metrics.FAIL_REASONS.items(), ("unknown", "Sin motivo")):
-                    add("E1C", f"Ejecuciones fallidas · {label}", s["reasons"][key], sessions=s["reasons"]["sessions"])
-            if "E3C" in s:
-                e3c = s["E3C"]
-                if e3c["share"]:
-                    add("E3C", "Ajustadas · promedio de los individuales", e3c["share"]["mean"],
-                        sessions=e3c["sessions"], unit="%")
-                    add("E3C", "Ajustadas · global", e3c["share"]["global"], e3c["adjusted"], e3c["evaluable"],
-                        e3c["sessions"], "%")
-                _stat_rows(add, "E3C", "Mediana de |d|", e3c["median"])
-                add("E3C", "Resoluciones óptimas", e3c["optimal"], whole=e3c["valued"], sessions=e3c["valued"])
-            if "C" in s:
-                _stat_rows(add, "E3B", "C", s["C"])
-                add("E3B", "Pares evaluables", s["C"]["pairs"], sessions=s["started"])
-                add("E3B", "Pares excluidos", s["C"]["excluded"], sessions=s["started"])
-                _stat_rows(add, "E3A", "Ejecuciones sin resolución registrada", s["unsolved"])
-            for p, j2 in s["performance"]["pillars"].items():
-                if j2 is None:
-                    continue  # no aplica
-                name, code = pillars.PILLARS[p], f"E{number}J2"
-                add(code, f"{name} · promedio de los individuales", j2["mean"], sessions=j2["sessions"], unit="%")
-                add(code, f"{name} · global", j2["global"], j2["part"], j2["whole"], j2["sessions"], "%")
-            add(f"E{number}J2", "Sesiones parciales", s["performance"]["partial"],
-                whole=s["performance"]["sessions"], sessions=s["performance"]["sessions"])
-            j, code = s["pillars"], f"E{number}J"
-            for p, name in pillars.PILLARS.items():
-                add(code, f"{name} · promedio de los individuales", (j["mean"] or {}).get(p),
-                    sessions=j["sessions"], unit="%")
-                add(code, f"{name} · global ΣS/ΣN", (j["global"] or {}).get(p), float(j["S"][p]), j["N"],
-                    j["sessions"], "%")
-            add(code, "Cobertura de clasificación", j["coverage"], j["N"], j["candidates"],
-                j["sessions"] + j["without"], "%")
+            add("MC1", "Finalización (PG)", mc1["PG"], mc1["C"], mc1["S"], mc1["S"], "%", "todos")
+            for why, n in mc1["excluded"].items():
+                add("MC1", f"Informadas aparte · {why}", n, sessions=s["sessions"], state="todos")
+            add("MC1", "Escenarios parciales", s["partial"], sessions=s["started"], state="todos")
+            for state, key in (("completos", "complete"), ("parciales", "partial")):
+                _stat_rows(add, "MC2", "Tiempo registrado", s["MC2"][key], "s", state)
+                for code, found in s["fr"].items():
+                    r = found[key]
+                    names = metrics.FRACTIONS[code]
+                    add(code, f"{code} · promedio de los individuales", r["mean"], sessions=r["sessions"],
+                        unit="%", state=state)
+                    add(code, f"{code} · global Σ{names[0]}/Σ{names[1]}", r["global"], r["part"], r["whole"],
+                        r["sessions"], "%", state)
+                    if r["nc"]:
+                        add(code, f"{code} · sesiones NC", r["nc"], state=state)
+                for key_name, stats in s["values"].items():
+                    code = {"Nsel": "E2A", "C": "E3B", "Q": "E3Q", "unsolved": f"E{number}A"}.get(
+                        key_name, f"E{number}A")
+                    _stat_rows(add, code, key_name, stats[key], "%" if key_name == "Q" else "", state)
+            for code, found in s["fr"].items():
+                if "control" in found:
+                    add(code, f"F coincide con {found['control']}", found["match"], whole=found["checked"],
+                        sessions=found["checked"], state="todos")
             for key, stats in s["counters"].items():
                 if stats["n"]:
-                    code = ("interacción" if key.startswith("chips") else "contexto" if number == 3
-                            else s["codes"][4 if number == 1 else 3])
-                    _stat_rows(add, code, key, stats)
-                    add(code, f"{key} · total", stats["sum"], sessions=stats["n"])
+                    _stat_rows(add, "contador", key, stats, state="iniciados")
+                    add("contador", f"{key} · total", stats["sum"], sessions=stats["n"], state="iniciados")
+            p = s["pillars"]
+            for state, key in (("completos", "complete"), ("parciales", "partial")):
+                add(p["code"], f"{p['code']} ({'/'.join(p['pillars'])}) · promedio", p[key]["mean"],
+                    sessions=p[key]["n"], unit="%", state=state)
+                _stat_rows(add, p["code"], f"{p['code']}", p[key], "%", state)
+            for code, n in p["states"].items():
+                add(p["code"], f"{p['code']} · sesiones {code}", n, state="completos")
     return rows
 
 
 def summary_table(runs):
     columns = (
         Column("difficulty", "int", "Dificultad: 1 = básica, 2 = intermedia. Las dificultades no se mezclan"),
+        Column("appVersion", "text", "Versión de la aplicación. Las versiones no se mezclan"),
         Column("scenario", "int", "Escenario (1 a 4)"),
         Column("scenarioName", "text", "Actividad del escenario"),
+        Column("state", "text", "Sesiones que entran: completos, parciales, iniciados o todos"),
         Column("code", "text", "Métrica del documento"),
         Column("indicator", "text", "Indicador del resumen"),
         Column("value", "float", "Valor. Vacío si no hay datos para calcularlo"),
-        Column("numerator", "float", "Numerador del porcentaje, si lo es. En E1J–E4J y E1J2–E4J2 puede llevar fracciones"),
+        Column("numerator", "int", "Numerador del porcentaje, si lo es"),
         Column("denominator", "int", "Denominador del porcentaje, si lo es"),
         Column("sessions", "int", "Sesiones que entran en el indicador"),
         Column("unit", "text", "Unidad del valor: %, s o vacía para conteos"),
-        Column("appVersions", "text", "Versiones de la aplicación que entran en el grupo. Más de una: el resumen las "
-                                      "mezcla"),
     )
-    return Table("resumen", "Resumen", "El resumen por escenario y dificultad (sección 9.2): finalización, medianas "
-                                       "y rangos, y los porcentajes de grupo de las dos maneras.",
-                 columns, tuple(summary_rows(runs)))
+    return Table("resumen", "Resumen", "El resumen por escenario, dificultad y versión (sección 11): completos y "
+                                       "parciales por separado, medianas y rangos, y los porcentajes de grupo de las "
+                                       "dos maneras.", columns, tuple(summary_rows(runs)))
 
 
-# ── Eventos: una fila por evento de las listas que cuentan las métricas ───────
+# ── Eventos y unidades ────────────────────────────────────────────────────────
 
 def events_table(runs):
     columns = (
@@ -368,39 +383,41 @@ def events_table(runs):
         Column("participant", "text", "Código del estudiante"),
         Column("scenario", "int", "Escenario del evento"),
         Column("list", "text", "Lista del JSON: attempts, selections o placements"),
-        Column("order", "int", "Orden en que se cuenta, desde 1: por seq (formato 1) o, sin él, por timestamp"),
-        Column("index", "int", "Posición en la lista del JSON, desde 1: el desempate al ordenar"),
-        Column("seq", "int", "Número del evento en la sesión (formato 1)"),
-        Column("duplicate", "flag", "1 si repite el seq de otro evento: duplicado técnico, no cuenta"),
+        Column("order", "int", "Orden en que se cuenta (por timestamp), desde 1. Vacío en las copias"),
+        Column("index", "int", "Posición en la lista del JSON, desde 1"),
+        Column("seq", "int", "Identificador del evento en la sesión (formato 1)"),
+        Column("duplicate", "flag", "1 si repite el seq de otro evento: no cuenta"),
+        Column("conflict", "flag", "1 si repite el seq con otro contenido: la lista queda NC"),
         Column("timestamp", "utc", "Momento del evento (UTC)"),
-        Column("secondsFromScenarioStart", "float", "Segundos desde el inicio del escenario"),
+        Column("secondsFromScenarioStart", "float", "Segundos desde el inicio del reto"),
         Column("durationSeconds", "float", "durationSeconds del evento, tal como viene"),
         Column("unit", "text", "Módulo (escenario 2) o receptáculo (escenario 4)"),
         Column("sequence", "text", f"Bloques de la ejecución, separados por '{SEQUENCE_SEPARATOR.strip()}'"),
         Column("repetitions", "int", "Repeticiones de la ejecución (escenario 3)"),
         Column("itemType", "text", "Tipo de objeto de la ejecución (escenario 3). Vacío si no se informó"),
-        Column("remaining", "int", "Objetos de ese tipo que quedaban antes de ejecutar (escenario 3)"),
-        Column("moved", "int", "Objetos que trasladó la ejecución (escenario 3, formato 1)"),
-        Column("phaseCompleted", "flag", "1 si la ejecución dejó ese tipo de objeto en 0 (escenario 3, formato 1)"),
-        Column("deviation", "int", "E3C: repetitions − remaining. 0 es una ejecución ajustada"),
-        Column("failReason", "text", "Motivo del fallo de la ejecución (escenario 1, formato 1)"),
+        Column("remaining", "int", "remaining tal como se registra (escenario 3)"),
+        Column("moved", "int", "Objetos que trasladó la ejecución (escenario 3)"),
+        Column("phaseCompleted", "flag", "1 si la ejecución completó una fase (escenario 3, E3D)"),
+        Column("solutionPercent", "float", "Puntuación de la aplicación, de 0 a 100 (E3Q en el escenario 3)"),
+        Column("failReason", "text", "Motivo del fallo de la ejecución (escenario 1). Detalle, no métrica"),
         Column("option", "text", "Opción elegida (escenario 2)"),
         Column("chip", "text", "Chip colocado (escenario 4)"),
-        Column("selected", "flag", "1 si marcó la opción, 0 si la quitó (escenario 2)"),
+        Column("selected", "flag", "1 si marcó la opción, 0 si la quitó (escenario 2). Vacío si es ilegible"),
         Column("result", "flag", "solved (escenarios 1 y 3) o correct (2 y 4), tal como lo etiqueta la aplicación"),
         Column("counted", "flag", "1 si el evento entra en N"),
-        Column("firstOfUnit", "flag", "1 si es la primera decisión evaluable de su módulo o receptáculo (E2C, E4C)"),
+        Column("firstOfUnit", "flag", "1 si es la primera decisión de su módulo o receptáculo (E2C, E4C)"),
     )
     rows = []
     for run in runs:
+        format_one = run.format_version is not None
         for number, scenario in run.scenarios.items():
-            for item in metrics.event_rows(scenario):
+            for item in metrics.event_rows(scenario, format_one):
                 event = item["event"]
                 rows.append({
                     **_keys(run), "participant": run.person.get("participant", ""),
-                    "scenario": number, "list": scenario.meta.events_key, "order": item["order"], "seq": item["seq"],
-                    "duplicate": item["duplicate"],
-                    "index": item["index"],
+                    "scenario": number, "list": scenario.meta.events_key, "order": item["order"],
+                    "index": item["index"], "seq": item["seq"], "duplicate": item["duplicate"],
+                    "conflict": item["conflict"],
                     "timestamp": event.get("timestamp"),
                     "secondsFromScenarioStart": scenario.offset(event),
                     "durationSeconds": as_float(event.get("durationSeconds")),
@@ -411,7 +428,7 @@ def events_table(runs):
                     "remaining": _count(event.get("remaining")) if number == 3 else None,
                     "moved": _count(event.get("moved")) if number == 3 else None,
                     "phaseCompleted": metrics.outcome(event, "phaseCompleted") if number == 3 else None,
-                    "deviation": item["deviation"],
+                    "solutionPercent": as_float(event.get("solutionPercent")),
                     "failReason": event.get("failReason") if number == 1 else None,
                     "option": event.get("option"),
                     "chip": event.get("chip"),
@@ -421,8 +438,8 @@ def events_table(runs):
                     "firstOfUnit": item["first"],
                 })
     return Table("eventos", "Eventos",
-                 "Una fila por ejecución, selección o colocación, en el orden en que se cuentan.",
-                 columns, tuple(rows))
+                 "Una fila por ejecución, selección o colocación, en el orden en que se cuentan; al final de cada "
+                 "escenario, las copias que no cuentan.", columns, tuple(rows))
 
 
 def units_table(runs):
@@ -431,8 +448,8 @@ def units_table(runs):
         Column("participant", "text", "Código del estudiante"),
         Column("scenario", "int", "Escenario: 2 (módulos) o 4 (receptáculos)"),
         Column("unit", "text", "Módulo o receptáculo"),
-        Column("N", "int", "E2A, E4A: decisiones evaluables en esta unidad"),
-        Column("F", "int", "E2B, E4B: decisiones incorrectas en esta unidad"),
+        Column("N", "int", "Decisiones evaluables en esta unidad"),
+        Column("F", "int", "Decisiones incorrectas en esta unidad"),
         Column("PF", "float", "F / N × 100, con un decimal"),
         Column("firstCorrect", "flag", "E2C, E4C: 1 si la primera decisión de esta unidad fue correcta"),
     )
@@ -445,93 +462,6 @@ def units_table(runs):
                              "firstCorrect": unit["first"]})
     return Table("unidades", "Por módulo y receptáculo",
                  "El desglose de E2A–E2C por módulo y de E4A–E4C por receptáculo: una fila por sesión y unidad.",
-                 columns, tuple(rows))
-
-
-# ── Pilares: J2.0 (una fila por sesión, escenario y pilar) y J1.0 ─────────────
-
-def pillars_table(runs):
-    columns = (
-        *KEYS,
-        Column("participant", "text", "Código del estudiante"),
-        Column("scenario", "int", "Escenario (1 a 4). No se juntan escenarios"),
-        Column("scenarioName", "text", "Actividad del escenario"),
-        Column("pillar", "text", "D, TD, PA o RP"),
-        Column("pillarName", "text", "Nombre del pilar"),
-        Column("rules", "text", "Versión de las reglas. J2.0 es provisional, pendiente de aprobación"),
-        Column("state", "text", "ok; NA: las reglas no evalúan ese pilar ahí; NC: se evalúa, pero faltan datos; "
-                                "notStarted: escenario no iniciado"),
-        Column("value", "float", "Indicador de desempeño, de 0 a 100: part / whole × 100, con un decimal. No prueba "
-                                 "por sí solo el dominio del pilar"),
-        Column("part", "float", "Numerador"),
-        Column("whole", "int", "Denominador"),
-        Column("partial", "flag", "1 si el escenario no se completó"),
-        Column("progressDone", "int", "En un parcial, lo que llegó a resolver"),
-        Column("progressTotal", "int", "En un parcial, lo que pedía el escenario"),
-        Column("G_excluded", "text", "Por qué no entra en los promedios de grupo (igual que MC1)"),
-        Column("how", "text", "Cómo se calcula ese pilar en ese escenario"),
-    )
-    rows = []
-    for run in runs:
-        for number in SCENARIOS:
-            m = metrics.measure(run, number)
-            found = m["performance"]
-            allowed = indicators.applies(number, run.difficulty)
-            for p, name in pillars.PILLARS.items():
-                row = {**_keys(run), "participant": run.person.get("participant", ""), "scenario": number,
-                       "scenarioName": SCENARIOS[number].name, "pillar": p, "pillarName": name,
-                       "rules": indicators.RULES, "state": "NA", "G_excluded": m["G_why"]}
-                if p in allowed:
-                    row["how"] = indicators.HOW[number, p]
-                    row["state"] = "notStarted"
-                if p in allowed and found:
-                    value, (part, whole) = found["values"][p], found["parts"][p]
-                    row.update(state="NC" if value is None else "ok", value=value, part=float(part), whole=whole,
-                               partial=found["partial"])
-                    if found["progress"]:
-                        row.update(progressDone=found["progress"][0], progressTotal=found["progress"][1])
-                rows.append(row)
-    return Table("pilares", "Pilares", "El indicador de desempeño por pilar (E1J2 a E4J2, provisional): una fila por "
-                                       "sesión, escenario y pilar.", columns, tuple(rows))
-
-
-def distribution_table(runs):
-    columns = (
-        *KEYS,
-        Column("participant", "text", "Código del estudiante"),
-        Column("scenario", "int", "Escenario (1 a 4). No se juntan escenarios"),
-        Column("scenarioName", "text", "Actividad del escenario"),
-        Column("rules", "text", "Versión de las reglas. Se aceptan true/false como 1/0"),
-        Column("started", "flag", "1 si el JSON trae started = true; si no, el escenario no se procesa"),
-        Column("listMissing", "flag", "1 si falta la lista de eventos"),
-        Column("received", "int", "Entradas recibidas"),
-        Column("deselected", "int", "Deselecciones excluidas (E2)"),
-        Column("invalid", "int", "Entradas que no se pueden clasificar"),
-        Column("N", "int", "Registros clasificables"),
-        Column("coverage", "float", "N / (received − deselected) × 100. Vacío es NC"),
-        Column("duplicates", "int", "Entradas idénticas a otra anterior o con su mismo seq: se señalan y siguen contando"),
-        Column("booleans", "int", "Registros cuyo solved o correct vino como true/false"),
-        Column("R", "int", "E3J: registros con repetitions > 1"),
-        *(Column(f"S_{p}", "float", f"Unidades asignadas a {name.lower()}") for p, name in pillars.PILLARS.items()),
-        *(Column(f"J_{p}", "float", f"% de registros asignados a {name.lower()}: 100 × S / N, con un decimal y los "
-                                    "cuatro sumando 100. No mide dominio ni acierto. Vacío es NC")
-          for p, name in pillars.PILLARS.items()),
-    )
-    rows = []
-    for run in runs:
-        for number in SCENARIOS:
-            found = metrics.measure(run, number)["pillars"]
-            row = {**_keys(run), "participant": run.person.get("participant", ""), "scenario": number,
-                   "scenarioName": SCENARIOS[number].name, "rules": pillars.RULES, "started": found is not None}
-            if found is not None:
-                row.update({key: found[key] for key in ("received", "deselected", "invalid", "N", "coverage",
-                                                        "duplicates", "booleans")},
-                           listMissing=found["missing"], R=found["repeated"] if number == 3 else None,
-                           **{f"S_{p}": float(found["S"][p]) for p in pillars.PILLARS},
-                           **_pillar_shares(found))
-            rows.append(row)
-    return Table("pilares_j1", "Pilares J1.0", "La distribución automática de registros por pilar (E1J a E4J): qué parte de "
-                                       "los registros se asigna a cada uno. No mide dominio.",
                  columns, tuple(rows))
 
 
@@ -567,8 +497,7 @@ def dictionary_table(tables):
                  columns, tuple(rows))
 
 
-BUILDERS = (analysis_table, summary_table, sessions_table, events_table, units_table, pillars_table,
-            distribution_table, issues_table)
+BUILDERS = (analysis_table, pillars_table, summary_table, sessions_table, events_table, units_table, issues_table)
 
 
 def build_tables(runs):

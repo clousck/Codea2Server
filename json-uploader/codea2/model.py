@@ -67,7 +67,7 @@ SCENARIOS = {
     1: ScenarioMeta(1, "Robot y puerta", "attempts", "Ejecuciones", "", "",
                     ("failedAttempts", *_ERRORS)),
     2: ScenarioMeta(2, "Reparación de la nave", "selections", "Selecciones", "module", "Módulo",
-                    ("wrongSelections",)),
+                    ("wrongSelections", "failedAttempts")),
     3: ScenarioMeta(3, "Brazo robótico", "attempts", "Ejecuciones", "", "",
                     ("failedAttempts", *_ERRORS)),
     4: ScenarioMeta(4, "Chips y receptáculos", "placements", "Colocaciones", "socket", "Receptáculo",
@@ -338,6 +338,7 @@ class Filters:
     difficulty: int | None = None
     pin: str = ""
     with_excluded: bool = False
+    version: str | None = None  # appVersion; "" es «sin versión»
 
     @classmethod
     def from_args(cls, args):
@@ -348,11 +349,12 @@ class Filters:
             difficulty=difficulty if difficulty in DIFFICULTIES else None,
             pin=" ".join((args.get("pin") or "").replace(",", " ").split()),
             with_excluded=args.get("excluidas") == "1",
+            version=args["version"] if "version" in args and args["version"] != "__todas__" else None,
         )
 
     @property
     def active(self):
-        return bool(self.date_from or self.date_to or self.difficulty or self.pin)
+        return bool(self.date_from or self.date_to or self.difficulty or self.pin or self.version is not None)
 
     def query(self, **changes):
         """Parámetros de URL de este recorte, para enlazar sin perderlo."""
@@ -363,6 +365,7 @@ class Filters:
             "dif": current.difficulty,
             "pin": current.pin or None,
             "excluidas": "1" if current.with_excluded else None,
+            "version": current.version,
         }
         return {k: v for k, v in params.items() if v is not None}
 
@@ -376,6 +379,8 @@ class Filters:
 
     def matches(self, run):
         if self.difficulty and run.difficulty != self.difficulty:
+            return False
+        if self.version is not None and run.app_version != self.version:
             return False
         if self.date_from or self.date_to:
             day = run.local_date

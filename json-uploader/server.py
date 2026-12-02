@@ -9,6 +9,8 @@ import logging
 import os
 import secrets
 import time
+from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timedelta
 from functools import wraps
 from urllib.parse import urlsplit
@@ -18,7 +20,7 @@ from flask import (Flask, Response, abort, flash, redirect, render_template, req
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.utils import secure_filename
 
-from codea2 import exports, indicators, metrics, people, pillars, tables
+from codea2 import exports, metrics, people, tables
 from codea2.dataset import Dataset
 from codea2.model import DIFFICULTIES, SCENARIOS, ZONE, Filters
 from codea2.store import ALLOWED_EXTENSIONS, Store
@@ -208,13 +210,17 @@ def logout():
 def _scope():
     """El recorte de la URL y las sesiones que deja: lo que comparten páginas y descargas."""
     filters = Filters.from_args(request.args)
-    matching = filters.apply(dataset.runs(), with_excluded=True)
+    runs = dataset.runs()
+    matching = filters.apply(runs, with_excluded=True)
     included = [r for r in matching if not r.left_out]
+    # Las versiones que hay con el resto del recorte, para elegir una
+    others = replace(filters, version=None).apply(runs)
     return {
         "filters": filters,
         "matching": matching,
         "runs": included,
         "excluded_count": len(matching) - len(included),
+        "app_versions": sorted({r.app_version for r in others}),
     }
 
 
@@ -228,11 +234,14 @@ def metricas():
         counts = [sum(1 for r in runs if r.difficulty == d) for d in DIFFICULTIES]
         busiest = list(DIFFICULTIES)[counts.index(max(counts))]
         return redirect(url_for("metricas", **filters.query(difficulty=busiest)))
+    versions = Counter(r.app_version for r in runs)
+    if filters.version is None and len(versions) > 1:
+        # Las versiones tampoco se mezclan (sección 11): sin elegir, la que más sesiones tiene
+        return redirect(url_for("metricas", **filters.query(version=versions.most_common(1)[0][0])))
     return render_template(
         "metricas.html", **scope,
         summaries=[metrics.summary(runs, number) for number in SCENARIOS],
         legacy_count=sum(1 for r in scope["matching"] if r.legacy and not r.excluded and r.left_out),
-        versions=sorted({r.app_version or "sin versión" for r in runs if r.difficulty == filters.difficulty}),
     )
 
 
@@ -254,7 +263,7 @@ def sesion(run_id):
     return render_template(
         "sesion.html", run=run,
         measures={n: metrics.measure(run, n) for n in run.scenarios},
-        events={n: metrics.event_rows(s) for n, s in run.scenarios.items()},
+        events={n: metrics.event_rows(s, run.format_version is not None) for n, s in run.scenarios.items()},
         previous=runs[index - 1] if index else None,
         following=runs[index + 1] if index + 1 < len(runs) else None,
         raw=json.dumps(run.raw, ensure_ascii=False, indent=2),
@@ -597,8 +606,9 @@ def _template_globals():
         "DEFINITIONS": metrics.DEFINITIONS,
         "metric_cards": metrics.cards,
         "FAIL_REASONS": metrics.FAIL_REASONS,
-        "PILLARS": pillars.PILLARS,
-        "PILLAR_HOW": indicators.HOW,
+        "PILLARS": metrics.PILLARS,
+        "session_lines": metrics.session_lines,
+        "metric_cell": metrics.cell,
         "zone_name": getattr(ZONE, "key", None) or str(ZONE),
         # El recorte viaja en la URL: las páginas sin recorte propio lo conservan en los enlaces
         "filters": Filters.from_args(request.args),

@@ -2,8 +2,8 @@
 
 Esta telemetría no falla reventando: falla saliendo a cero. Un escenario que nunca
 arrancó o un contador que nadie incrementó dan un JSON válido y vacío. Aquí se busca
-lo que huele a cable olvidado. Son avisos y no errores: nada se corrige por suposición,
-y los que ponen en duda el cronómetro dejan el tiempo fuera de MC2 (metrics.TIME_ISSUES).
+lo que huele a cable olvidado. Son avisos y no errores: nada se corrige por suposición.
+Los del cronómetro acompañan a MC2 como contexto (metrics.TIME_ISSUES), sin corregirlo.
 """
 
 from collections import defaultdict
@@ -175,18 +175,31 @@ def _check_balance(scenario, number, add):
 
 
 def _check_seq(scenario, number, add):
-    """Formato 1: un seq repetido es el mismo evento escrito dos veces; cuenta una sola vez."""
-    seqs = [seq_of(e) for e in scenario.events]
-    repeated = len(seqs) - len(set(seqs))
-    if repeated:
-        add("duplicado_tecnico", f"{repeated} evento(s) con un seq repetido: es el mismo evento escrito dos veces "
-                                 "y cuenta una sola vez.", number)
-    ordered = sorted(scenario.events, key=seq_of)
+    """Formato 1 (regla 3 del documento del 01/12/2026): una copia con el mismo seq y el mismo
+    contenido cuenta una vez; el mismo seq con otro contenido es un conflicto y deja NC lo que se
+    calcula con esa lista."""
+    seen, copies, conflicts = {}, 0, set()
+    for event in scenario.events:
+        seq = seq_of(event)
+        if seq in seen:
+            if seen[seq] == event:
+                copies += 1
+            else:
+                conflicts.add(seq)
+        else:
+            seen[seq] = event
+    if copies:
+        add("duplicado_tecnico", f"{copies} copia(s) de un evento con el mismo seq y el mismo contenido: cuentan una "
+                                 "sola vez.", number)
+    if conflicts:
+        add("conflicto_seq", f"seq {', '.join(map(str, sorted(conflicts)))} repetido con otro contenido: las métricas "
+                             "de esta lista quedan NC.", number)
+    ordered = sorted(seen.values(), key=seq_of)
     stamps = [parse_utc(e.get("timestamp")) for e in ordered]
-    backwards = sum(1 for a, b in zip(stamps, stamps[1:]) if a and b and b < a - _ORDER_TOLERANCE)
+    backwards = sum(1 for x, y in zip(stamps, stamps[1:]) if x and y and y < x - _ORDER_TOLERANCE)
     if backwards:
-        add("orden_distinto", f"En {backwards} caso(s) la hora retrocede al seguir el orden de seq: se cuenta por "
-                              "seq, pero hay que revisar cuál de los dos está mal.", number)
+        add("orden_distinto", f"En {backwards} caso(s) la hora retrocede al seguir el orden de seq. Se cuenta por "
+                              "timestamp; si cambia una primera respuesta, ese indicador queda NC.", number)
 
 
 def _fingerprint(event):

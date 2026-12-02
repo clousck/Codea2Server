@@ -15,30 +15,29 @@
 </div>
 {% endmacro %}
 
-{% macro share(v) %}{{ ('%.1f'|format(v))|replace('.', ',') ~ ' %' if v is not none else 'NC' }}{% endmacro %}
+{% macro pct(v) %}{{ (v|num ~ ' %') if v is not none else 'sin dato' }}{% endmacro %}
 
-{% macro pillar_card(s, code) %}
-{% set j = s.performance %}
+{% macro pillar_card(s) %}
+{% set p = s.pillars %}
 <div class="card metric pillars">
-  <h3><span class="code">{{ code }}</span>Indicador de desempeño por pilar <span class="tag" title="Reglas J2.0, pendientes de que las apruebe el equipo docente">provisional</span></h3>
-  <div class="note">{{ j.sessions }} {{ 'sesión' if j.sessions == 1 else 'sesiones' }} con resultado final{% if j.partial %} · {{ j.partial }} {{ 'parcial' if j.partial == 1 else 'parciales' }} (sin completar el escenario){% endif %}{% if j.left_out %} · {{ j.left_out }} fuera del promedio, sin resultado final{% endif %}</div>
+  <h3><span class="code">{{ p.code }}</span>Desempeño vinculado a los pilares</h3>
+  <div class="note">{{ p.label }}. Promedio de {{ p.complete.n }} {{ 'sesión completa' if p.complete.n == 1 else 'sesiones completas' }}{% if s.partial %} · {{ s.partial }} {{ 'parcial' if s.partial == 1 else 'parciales' }} aparte{% endif %}.</div>
   <div class="table-wrap" style="margin-top: 10px">
     <table class="data compact">
-      <thead><tr><th>Pilar</th><th class="n">Promedio</th><th class="bar" aria-hidden="true"></th><th class="n">Global</th><th class="n">Rango</th><th class="n">Sesiones</th></tr></thead>
+      <thead><tr><th>Pilar</th><th>Indicador</th><th class="n">Promedio</th><th class="bar" aria-hidden="true"></th><th class="n">Rango</th><th class="n">Parciales</th></tr></thead>
       <tbody>
-        {% for p, name in PILLARS.items() %}
-        {% set x = j.pillars[p] %}
-        {% if x %}
+        {% for key, name in PILLARS.items() %}
+        {% if key in p.pillars %}
         <tr>
-          <td>{{ name }}<br><span class="sub">{{ PILLAR_HOW[(s.number, p)] }}</span></td>
-          <td class="n"><strong>{{ share(x.mean) }}</strong></td>
-          <td class="bar">{% if x.mean is not none %}{{ ui.meter(x.mean / 100, name ~ ': ' ~ share(x.mean)) }}{% endif %}</td>
-          <td class="n">{{ share(x.global) }}</td>
-          <td class="n">{% if x.range %}{{ share(x.range[0]) }} a {{ share(x.range[1]) }}{% else %}—{% endif %}</td>
-          <td class="n">{{ x.sessions }}{% if x.without %} <span class="sub">({{ x.without }} NC)</span>{% endif %}</td>
+          <td>{{ name }}</td>
+          <td><code>{{ p.code }}</code>{% if p.pillars|length > 1 %} <span class="sub" title="Un único dato, no dos puntuaciones independientes">compartido</span>{% endif %}</td>
+          <td class="n"><strong>{{ pct(p.complete.mean) }}</strong>{% for code, n in p.states.items() %} <span class="sub">({{ n }} {{ code }})</span>{% endfor %}</td>
+          <td class="bar">{% if p.complete.mean is not none %}{{ ui.meter(p.complete.mean / 100, name ~ ': ' ~ pct(p.complete.mean)) }}{% endif %}</td>
+          <td class="n">{% if p.complete.n %}{{ pct(p.complete.min) }} a {{ pct(p.complete.max) }}{% else %}—{% endif %}</td>
+          <td class="n">{% if p.partial.n %}{{ pct(p.partial.mean) }} <span class="sub">({{ p.partial.n }})</span>{% else %}—{% endif %}</td>
         </tr>
         {% else %}
-        <tr class="dim"><td>{{ name }}</td><td class="n">no aplica</td><td class="bar"></td><td class="n">—</td><td class="n">—</td><td class="n">—</td></tr>
+        <tr class="dim"><td>{{ name }}</td><td colspan="5" class="sub">NM · {{ 'la descomposición no se mide con el JSON' if key == 'D' else 'sin indicador en este escenario' }}</td></tr>
         {% endif %}
         {% endfor %}
       </tbody>
@@ -50,8 +49,8 @@
 {% block content %}
 <div class="page-head">
   <div>
-    <h1>Métricas · dificultad {{ DIFFICULTIES[filters.difficulty]|lower }}</h1>
-    <p class="sub">Las métricas del documento del 29/11/2026 que salen del JSON: MC1 y MC2 en los cuatro escenarios, tres por escenario y, provisional, un indicador de desempeño por pilar. Se calculan solas con cada sesión que llega. Los conteos describen lo que pasó en el juego; no miden por sí solos el dominio de un pilar.</p>
+    <h1>Métricas · dificultad {{ DIFFICULTIES[filters.difficulty]|lower }}{% if filters.version is not none %} · versión {{ filters.version or 'sin versión' }}{% endif %}</h1>
+    <p class="sub">Las métricas del documento del 01/12/2026, calculadas solas con cada JSON: MC1–MC3, las de cada escenario y los porcentajes vinculados a los pilares. Los completos y los parciales se informan por separado. Describen el desempeño registrado en el juego; no miden por sí solos el dominio de un pilar.</p>
   </div>
   <div class="btn-row">
     <a class="btn primary" href="{{ url_for('exportar', name='analisis', fmt='xlsx', **filters.query()) }}">Tabla de análisis (Excel)</a>
@@ -67,60 +66,31 @@
 </div>
 {% endif %}
 
-{% if versions|length > 1 %}
-<div class="notice info" role="note" style="margin-bottom: 16px">
-  Este recorte mezcla {{ versions|length }} versiones de la aplicación ({{ versions|join(', ') }}). Las cifras las juntan: filtra por fechas si una versión cambió los niveles.
-</div>
-{% endif %}
-
 {% if not runs %}
 <div class="card empty">
   Todavía no hay sesiones de dificultad {{ DIFFICULTIES[filters.difficulty]|lower }} en este recorte.
 </div>
 {% else %}
-<p class="sub" style="margin-bottom: 8px">Cada porcentaje de grupo se da de dos maneras: el promedio de los porcentajes de cada sesión (el valor grande) y el global con todos los eventos sumados, que pesa más a quien genera más eventos. Lo que no se puede calcular queda «sin dato», nunca en cero.</p>
+<p class="sub" style="margin-bottom: 8px">El valor grande de cada porcentaje es el promedio de los porcentajes de cada sesión completa; el global suma todos los eventos y pesa más a quien genera más. NA: la parte viene prefijada. NM: el JSON no lo mide. NC: faltan datos o el denominador es cero. Ninguno es un cero.</p>
 
-<div class="section-head" id="pilares">
-  <h2>Pilares del pensamiento computacional</h2>
-  <p class="sub">Indicador de desempeño por pilar <span class="tag" title="Reglas J2.0, pendientes de que las apruebe el equipo docente">provisional</span></p>
-</div>
-<div class="card">
-  <div class="table-wrap">
-    <table class="data compact">
-      <thead><tr><th>Escenario</th>{% for name in PILLARS.values() %}<th class="n">{{ name }}</th>{% endfor %}<th class="n">Sesiones</th></tr></thead>
-      <tbody>
-        {% for summary in summaries %}
-        {% set j = summary.performance %}
-        <tr>
-          <td><a href="#e{{ summary.number }}">{{ summary.meta.short }} · {{ summary.meta.name }}</a></td>
-          {% for p in PILLARS %}{% set x = j.pillars[p] %}<td class="n"{% if x %} title="{{ PILLAR_HOW[(summary.number, p)] }}"{% endif %}>{% if x %}{{ share(x.mean) }}{% else %}<span class="sub">no aplica</span>{% endif %}</td>{% endfor %}
-          <td class="n">{{ j.sessions }}{% if j.partial %} <span class="sub">({{ j.partial }} {{ 'parcial' if j.partial == 1 else 'parciales' }})</span>{% endif %}</td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <p class="figure-note" style="margin-top: 12px">Promedio de las sesiones, de 0 a 100 % en cada pilar por separado. Sale solo de los datos de las gafas: describe el desempeño en el juego y no prueba por sí solo el dominio de un pilar, y la descomposición es una aproximación. «No aplica»: ese pilar no se evalúa ahí; NC: faltan datos. Los escenarios no se juntan. La distribución J1.0 del documento está en <a href="{{ url_for('datos') }}">Datos</a> (tabla pilares_j1).</p>
-</div>
-
-{% for summary in summaries %}
-{% set meta = summary.meta %}
+{% for s in summaries %}
+{% set meta = s.meta %}
+{% set common, own = metric_cards(s) %}
 <div class="section-head" id="e{{ meta.number }}">
   <h2>{{ meta.short }} · {{ meta.name }}</h2>
-  <p class="sub">{{ summary.started }} de {{ summary.sessions }} sesiones lo iniciaron</p>
+  <p class="sub">{{ s.started }} de {{ s.sessions }} sesiones lo iniciaron · {{ s.complete }} {{ 'completo' if s.complete == 1 else 'completos' }} · {{ s.partial }} {{ 'parcial' if s.partial == 1 else 'parciales' }}{% if s.duplicates %} · {{ s.duplicates }} copias descartadas{% endif %}{% if s.conflicts %} · <span class="status warn">{{ s.conflicts }} conflictos de seq</span>{% endif %}</p>
 </div>
 
-{% set cards = metric_cards(summary) %}
-<div class="grid pair">
-  {% for card in cards[:2] %}{{ metric_card(card) }}{% endfor %}
+<div class="grid {{ 'trio' if common|length == 3 else 'pair' }}">
+  {% for card in common %}{{ metric_card(card) }}{% endfor %}
 </div>
 <div class="grid trio" style="margin-top: 16px">
-  {% for card in cards[2:] %}{{ metric_card(card) }}{% endfor %}
+  {% for card in own %}{{ metric_card(card) }}{% endfor %}
 </div>
-<div style="margin-top: 16px">{{ pillar_card(summary, meta.short ~ 'J2') }}</div>
+<div style="margin-top: 16px">{{ pillar_card(s) }}</div>
 
 <div class="card" style="margin-top: 16px">
-  {% if summary.units %}
+  {% if s.units %}
   <h3>Por {{ meta.unit_label|lower }}</h3>
   <p class="sub">Sumando las sesiones del recorte. «Primer acierto» cuenta las sesiones cuya primera decisión en ese {{ meta.unit_label|lower }} fue correcta.</p>
   <div class="card-body table-wrap">
@@ -129,13 +99,13 @@
         <tr><th>{{ meta.unit_label }}</th><th class="n">Sesiones</th><th class="n">N</th><th class="n">F</th><th class="n">% de error</th><th class="n">Primer acierto</th></tr>
       </thead>
       <tbody>
-        {% for unit in summary.units %}
+        {% for unit in s.units %}
         <tr>
           <td>{{ unit.unit }}</td>
           <td class="n">{{ unit.sessions }}</td>
           <td class="n">{{ unit.N }}</td>
           <td class="n">{{ unit.F }}</td>
-          <td class="n">{{ unit.PF|num if unit.PF is not none else 'sin dato' }}{{ ' %' if unit.PF is not none }}</td>
+          <td class="n">{{ pct(unit.PF) }}</td>
           <td class="n">{{ unit.A }} de {{ unit.sessions }}{% if unit.P1 is not none %} ({{ unit.P1|num }} %){% endif %}</td>
         </tr>
         {% endfor %}
@@ -144,52 +114,36 @@
   </div>
   {% endif %}
 
-  <details class="table-view"{% if not summary.units %} style="margin-top: 0"{% endif %}>
+  <details class="table-view"{% if not s.units %} style="margin-top: 0"{% endif %}>
     <summary>Ver sesión por sesión</summary>
-    <p class="sub" style="margin-bottom: 8px">Un tiempo entre paréntesis está registrado en el JSON pero no entra en MC2; el motivo está en Observaciones.</p>
+    <p class="sub" style="margin-bottom: 8px">Las fracciones van como numerador/denominador; al pasar el cursor, el porcentaje o el motivo de NA, NM o NC.</p>
     <div class="table-wrap">
       <table class="data compact" data-sortable>
         <thead>
           <tr>
             <th><button class="sort" type="button">Participante</button></th>
+            <th><button class="sort" type="button">Estado</button></th>
             <th class="n"><button class="sort" type="button">G</button></th>
             <th class="n"><button class="sort" type="button">Tiempo (s)</button></th>
-            <th class="n"><button class="sort" type="button">N</button></th>
-            {% if meta.events_key == 'attempts' %}<th class="n"><button class="sort" type="button">K</button></th>{% endif %}
-            {% if meta.number != 3 %}<th class="n"><button class="sort" type="button">F</button></th><th class="n"><button class="sort" type="button">% error</button></th>{% endif %}
-            {% if meta.unit_key %}<th class="n"><button class="sort" type="button">Primer acierto</button></th>{% endif %}
-            {% if meta.number == 3 %}<th class="n" title="Ejecuciones sin resolución registrada"><button class="sort" type="button">Sin resolución</button></th><th class="n"><button class="sort" type="button">C</button></th><th class="n" title="E3C · ejecuciones con repetitions = remaining"><button class="sort" type="button">Ajustadas</button></th><th class="n" title="E3C · una ejecución por tipo, todas ajustadas"><button class="sort" type="button">Óptima</button></th>{% endif %}
-            {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<th class="n" title="{{ COUNTER_DOCS[key] }}"><button class="sort" type="button">{{ COUNTER_LABELS[key] }}</button></th>{% endfor %}
-            {% for p, name in PILLARS.items() if summary.performance.pillars[p] %}<th class="n" title="{{ meta.short }}J2 · {{ name }}"><button class="sort" type="button">{{ p }}</button></th>{% endfor %}
+            {% for code in s.codes_table %}<th class="n" title="{{ DEFINITIONS[code].name }}"><button class="sort" type="button">{{ code }}</button></th>{% endfor %}
+            <th class="n" title="{{ s.pillars.label }}"><button class="sort" type="button">{{ s.pillars.code }}</button></th>
             <th>Observaciones</th>
           </tr>
         </thead>
         <tbody>
-          {% for row in summary.rows %}
+          {% for row in s.rows %}
           <tr>
             <td><a href="{{ url_for('sesion', run_id=row.run.id, **filters.query()) }}#e{{ meta.number }}">{{ row.run.person.participant or row.run.pin or '(sin PIN)' }}</a></td>
+            <td>{{ row.state }}</td>
             <td class="n">{{ row.G if row.G is not none else '—' }}</td>
-            <td class="n" data-v="{{ row.recorded if row.recorded is not none else '' }}">
-              {%- if row.seconds is not none %}{{ row.seconds|num }}
-              {%- elif row.recorded %}<span class="sub" title="Registrado por la aplicación, pero fuera de MC2: {{ row.time_why }}">({{ row.recorded|num }})</span>
-              {%- else %}—{% endif -%}
-            </td>
-            <td class="n">{{ row.N if row.N is not none else '—' }}</td>
-            {% if meta.events_key == 'attempts' %}<td class="n">{{ row.K if row.K is not none else '—' }}</td>{% endif %}
-            {% if meta.number != 3 %}
-            <td class="n">{{ row.F if row.F is not none else '—' }}{% if row.consistent == false %} <span class="status warn" title="El contador de la aplicación vale {{ row.control }}: se conservan los dos">≠ {{ row.control }}</span>{% endif %}</td>
-            <td class="n">{{ row.PF|num if row.PF is not none else '—' }}</td>
-            {% endif %}
-            {% if meta.unit_key %}<td class="n" data-v="{{ row.P1 if row.P1 is not none else '' }}">{% if row.M %}{{ row.A }} de {{ row.M }}{% if row.required %} <span class="sub">/ {{ row.required }}</span>{% endif %}{% else %}—{% endif %}</td>{% endif %}
-            {% if meta.number == 3 %}
-            <td class="n">{{ row.unsolved if row.unsolved is not none else '—' }}</td>
-            <td class="n" title="{{ row.pairs }} pares evaluables, {{ row.pairsExcluded }} excluidos">{{ row.C if row.C is not none else '—' }}</td>
-            <td class="n" data-v="{{ row.adjustShare if row.adjustShare is not none else '' }}">{% if row.adjustEvaluable %}{{ row.adjusted }} de {{ row.adjustEvaluable }}{% else %}—{% endif %}</td>
-            <td class="n">{{ {1: 'sí', 0: 'no'}.get(row.optimal, '—') }}</td>
-            {% endif %}
-            {% for key in meta.counters if key.startswith('error') or key == 'failedAttempts' %}<td class="n">{{ row.counters[key] if row.counters[key] is not none else '—' }}</td>{% endfor %}
-            {% for p in PILLARS if summary.performance.pillars[p] %}{% set v = row.performance['values'][p] if row.performance else none %}<td class="n" data-v="{{ v if v is not none else '' }}">{{ share(v) }}{% if row.performance and row.performance.partial and v is not none %} <span class="sub" title="Sin completar el escenario">parcial</span>{% endif %}</td>{% endfor %}
-            <td class="sub">{{ [row.G_why, row.time_why if row.seconds is none and row.time_why != row.G_why else '']|select|join(' · ') }}</td>
+            <td class="n" data-v="{{ row.seconds if row.seconds is not none else '' }}"{% if row.time_flags %} title="Avisos del cronómetro: {{ row.time_flags|join('; ') }}"{% endif %}>{{ row.seconds|num if row.seconds is not none else '—' }}{% if row.time_flags %} <span class="status warn">!</span>{% endif %}</td>
+            {% for code in s.codes_table %}
+            {% set text, sort, tip = metric_cell(row, code) %}
+            <td class="n" data-v="{{ sort }}" title="{{ tip }}">{{ text }}</td>
+            {% endfor %}
+            {% set ind = row.pillars[s.pillars.pillars[0]] %}
+            <td class="n" data-v="{{ ind.value if ind.value is not none else '' }}" title="{{ ind.why }}">{{ (ind.value|num ~ ' %') if ind.value is not none else (ind.why.split(':')[0] if ind.why else '—') }}</td>
+            <td class="sub">{{ [row.G_why, ('conflicto de seq' if row.conflicts else '')]|select|join(' · ') }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -199,6 +153,6 @@
 </div>
 {% endfor %}
 
-<p class="figure-note" style="margin-top: 16px">Los perfiles de evidencias de los pilares (E1P a E4P, registros O1 a O4) son observación del docente y se registran fuera del panel. Para unirlos con estas métricas usa el código del participante y el archivo de la sesión de la tabla de análisis.</p>
+<p class="figure-note" style="margin-top: 16px">Los porcentajes de los pilares se leen por escenario: no se suman ni se promedian entre escenarios. La descomposición es NM porque las partes requeridas las da el juego. Los perfiles observados por el docente (E1P a E4P) se registran fuera del panel y se unen por el código del participante y el archivo de la sesión.</p>
 {% endif %}
 {% endblock %}
