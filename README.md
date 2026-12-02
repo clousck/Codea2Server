@@ -430,7 +430,17 @@ Reglas de la sección 3, aplicadas solas:
   interrupción técnica y se informa aparte, como los no iniciados.
 - MC2 es `totalSeconds` tal cual. Los avisos del cronómetro (`evento_antes`, `tiempo_incoherente`,
   `duracion_mayor`…) acompañan al tiempo, pero no lo quitan ni lo corrigen.
-- `solutionPercent` ya va de 0 a 100: no se multiplica ni se reconstruye.
+- `solutionPercent` ya va de 0 a 100: no se multiplica ni se reconstruye. Llega sin redondear
+  (`66.6666641`) y se redondea al final.
+- **Valores especiales del visor: sin dato, nunca cero.** No son fallos:
+
+  | Valor | Cuándo sale | Qué hace el dashboard |
+  |---|---|---|
+  | `solutionPercent: -1` (E1, E3) | el nivel no tiene la solución cargada | NC (E3Q); vacío en las descargas |
+  | `remaining: -1`, `moved: -1` (E3) | ejecución sin ficha de tipo (`itemType: ""`) | se ignoran; vacíos en las descargas |
+  | `endReason: ""` (raíz o escenario) | la sesión se guardó sin cerrarse | MC1 «sin cierre confirmado» y aviso `sin_motivo_cierre` |
+  | `pauses[].endUtc: ""` | se guardó con una pausa abierta | aviso `pausa_abierta`; no se comprueba el cronómetro |
+  | `errorCollisionBot: 0` (E3) | siempre | es un 0 real: el brazo no puede chocar |
 - F se contrasta con el contador de la aplicación (`failedAttempts`, `wrongSelections`,
   `wrongPlacements`; en E2D, `failedAttempts` del escenario 2) y se conservan las dos cifras.
 - Para un grupo, cada porcentaje se da de dos maneras: el promedio de los porcentajes de cada sesión
@@ -532,6 +542,7 @@ por sesión. Son avisos, no errores: nada se corrige por suposición.
 | `duplicado_tecnico` | Formato 1: una copia con el mismo `seq` y el mismo contenido, que cuenta una vez. Sin `seq`: dos eventos idénticos con menos de 0,5 s, que siguen contando |
 | `conflicto_seq` | Formato 1: el mismo `seq` con otro contenido. Las métricas de esa lista quedan NC |
 | `orden_distinto` | Formato 1: la hora retrocede al seguir el orden de `seq`. Si cambia una primera respuesta, ese indicador queda NC |
+| `pausa_abierta` | Formato 1: una pausa con `endUtc` vacío, la sesión se guardó con el visor en pausa. Acompaña a MC2; no se comprueba el cronómetro |
 | `sin_motivo_fallo` | Formato 1: una ejecución del escenario 1 con `solved = 0` sin `failReason` |
 | `visor_parado` | El reloj de la sesión supera en más de un minuto a su `totalSeconds` |
 | `sin_tipo` | Ejecución del escenario 3 sin `itemType`: sus pares quedan fuera de E3B |

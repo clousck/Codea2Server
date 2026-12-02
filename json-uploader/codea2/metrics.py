@@ -18,7 +18,8 @@ Reglas de la sección 3, en el mismo orden:
    ausentes no son cero.
 7. Los escenarios completos y los parciales se informan por separado.
 8. MC2 es totalSeconds tal cual: los avisos del cronómetro se enseñan, pero no lo corrigen.
-9. solutionPercent ya va de 0 a 100: no se multiplica ni se reconstruye.
+9. solutionPercent ya va de 0 a 100: no se multiplica ni se reconstruye. -1 significa que el nivel no
+   tiene la solución cargada: NC, nunca 0 %. Llega sin redondear (66.6666641) y se redondea al final.
 10. Se redondea al final a un decimal. Los pilares van por escenario y nunca se promedian entre
     escenarios distintos.
 
@@ -81,7 +82,7 @@ DEFINITIONS = {
                       "repeticiones o el objeto."),
     "E3C": Definition("E3C", "Errores registrados por la aplicación", "errorCollisionBot, errorInvalidCommand",
                       "Ecol = errorCollisionBot; Einv = errorInvalidCommand. Por separado; solved = 0 no es un "
-                      "contador de errores."),
+                      "contador de errores. En el brazo Ecol vale siempre 0: es un 0 real, el brazo no puede chocar."),
     "E3Q": Definition("E3Q", "Calidad de la solución construida", "attempts[].solutionPercent",
                       "Q = solutionPercent de la primera ejecución de la parte editable. En dificultad básica la "
                       "parte viene prefijada: NA."),
@@ -141,6 +142,7 @@ TIME_ISSUES = {
     "tiempo_distinto": "totalSeconds supera al reloj",
     "tiempo_incoherente": "totalSeconds no cuadra con inicio del reto, fin y pausas",
     "duracion_mayor": "un evento dura más que el escenario",
+    "pausa_abierta": "se guardó con una pausa sin cerrar",
 }
 
 NA, NM, NC = "NA", "NM", "NC"
@@ -320,9 +322,19 @@ def effective(event, format_one):
     return is_selected(event)  # antes del formato 1, un selected ausente era una selección
 
 
-def _quality(event):
+def solution_percent(event):
+    """solutionPercent de 0 a 100, o None. -1 es que el nivel no tiene la solución cargada: sin dato."""
     value = as_float(event.get("solutionPercent")) if event is not None else None
-    return value if value is not None and 0 <= value <= 100 else "invalid"
+    return value if value is not None and 0 <= value <= 100 else None
+
+
+def _quality(event):
+    if event is None:
+        return "invalid"
+    if as_float(event.get("solutionPercent")) == -1:
+        return "unloaded"
+    value = solution_percent(event)
+    return "invalid" if value is None else round(value, 1)
 
 
 # ── Una sesión en un escenario ────────────────────────────────────────────────
@@ -420,6 +432,8 @@ def _attempts(row, data, blocked, number, difficulty, scenario):
         q, why = first_response(lambda ev: _quality(ev[0] if ev else None), data)
         if why:
             values["Q"], row["why_Q"] = None, why
+        elif q == "unloaded":
+            values["Q"], row["why_Q"] = None, f"{NC}: solutionPercent = -1, el nivel no tiene la solución cargada"
         elif q == "invalid":
             values["Q"], row["why_Q"] = None, f"{NC}: la primera ejecución no trae un solutionPercent de 0 a 100"
         else:

@@ -184,6 +184,11 @@ class Scenario:
         """Desde cuándo el reto acepta acciones: challengeStartedUtc o, sin él, el inicio de la sala."""
         return self.challenge_started_at or self.started_at
 
+    @property
+    def open_pauses(self):
+        """Pausas sin cerrar (endUtc vacío): la sesión se guardó con el visor en pausa."""
+        return [p for p in self.pauses if not str(p.get("endUtc") or "").strip()]
+
     def offset(self, event):
         """Segundos desde el inicio del reto hasta un evento."""
         return seconds_between(self.challenge_start, parse_utc(event.get("timestamp")))

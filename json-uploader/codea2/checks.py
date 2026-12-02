@@ -163,6 +163,11 @@ def _check_scenario(run, number, scenario, add):
 def _check_balance(scenario, number, add):
     """Formato 1: totalSeconds = endedUtc − challengeStartedUtc − pausedSeconds (A2.4 del prompt)."""
     paused, total = scenario.paused_seconds or 0.0, scenario.total_seconds
+    if scenario.open_pauses:
+        # Guardado en mitad de una pausa: pausedSeconds no la incluye entera, así que no se cuadra
+        add("pausa_abierta", f"{len(scenario.open_pauses)} pausa(s) sin cerrar (endUtc vacío): la sesión se guardó con "
+                             "el visor en pausa. No se comprueba el cronómetro.", number)
+        return
     if paused > 0:
         add("pausa", f"El reto estuvo en pausa {paused:.1f} s ({len(scenario.pauses)} pausa(s)). El cronómetro no "
                      "la cuenta: el tiempo vale para MC2.", number)

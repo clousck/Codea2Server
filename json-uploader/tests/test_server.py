@@ -32,6 +32,7 @@ SAMPLES = Path(__file__).resolve().parent / "fixtures"
 CURRENT = Path(__file__).resolve().parents[2] / "JSON Samples"
 # Los siete registros con que se escribió el documento de métricas del 19/10/2026
 DOCUMENT = Path(__file__).resolve().parents[2] / "uploads"
+DOCUMENT_FILES = {"0000_3.json", "0000_4.json", "0101_5.json", "0102_6.json", "0103_4.json", "0105_5.json", "1101_6.json"}
 VISOR = {"X-API-Key": "clave-visor"}
 BROWSER = {"Accept": "text/html"}
 
@@ -409,7 +410,8 @@ class DocumentExamplesTest(ServerCase):
     def setUp(self):
         super().setUp()
         for path in DOCUMENT.glob("*.json"):
-            self.put(path.name, path.read_bytes())
+            if path.name in DOCUMENT_FILES:
+                self.put(path.name, path.read_bytes())
         self.login()
 
     def analysis(self, query=""):
@@ -908,6 +910,44 @@ class FormatOneTest(ServerCase):
         row = self.analysis()["1"]
         self.assertEqual(row["seconds"], "95")
         self.assertIn("totalSeconds no cuadra", row["timeFlags"])
+
+    def test_special_values_are_no_data(self):
+        """Los valores especiales del visor: sin dato, nunca cero."""
+        data = self.data()
+        data["difficulty"] = 2
+        attempts = data["escenario3"]["attempts"]
+        attempts[0]["solutionPercent"] = -1                     # el nivel no tiene la solución cargada
+        attempts[1].update(itemType="", remaining=-1, moved=-1)  # ejecución sin ficha de tipo
+        data["escenario2"]["pauses"][0]["endUtc"] = ""            # guardado con una pausa abierta
+        data["escenario2"]["totalSeconds"] = 70.0                 # no cuadra, pero con la pausa abierta no se mira
+        self.save(data)
+        e2, e3 = self.analysis()["2"], self.analysis()["3"]
+        self.assertEqual(e3["Q"], "")
+        self.assertIn("-1", e3["Q_status"])
+        self.assertEqual(e3["errorCollisionBot"], "0")            # un 0 real
+        events = [r for r in self.rows("eventos") if r["scenario"] == "3"]
+        self.assertEqual([(r["solutionPercent"], r["remaining"], r["moved"]) for r in events][:2],
+                         [("", "7", "5"), ("", "", "")])
+        self.assertTrue({(2, "pausa_abierta")} <= self.codes())
+        self.assertNotIn((2, "tiempo_incoherente"), self.codes())
+        self.assertEqual(e2["seconds"], "70")
+        self.assertIn("pausa sin cerrar", e2["timeFlags"])
+        page = self.client.get("/sesiones/0101_7_F1F1F", headers=BROWSER).get_data(as_text=True)
+        self.assertIn("1 sin cerrar", page)
+        self.assertNotIn(">-1<", page)
+        # Un endReason vacío es «sin cierre confirmado»
+        data["escenario4"].update(completed=False, endReason="")
+        self.save(data)
+        self.assertEqual(self.analysis()["4"]["G_status"], "sin cierre confirmado")
+
+    def test_unrounded_percentages(self):
+        data = self.data()
+        data["difficulty"] = 2
+        data["escenario3"]["attempts"][0]["solutionPercent"] = 66.6666641
+        self.save(data)
+        self.assertEqual(self.analysis()["3"]["Q"], "66.7")
+        events = [r for r in self.rows("eventos") if r["scenario"] == "3"]
+        self.assertEqual(events[0]["solutionPercent"], "66.667")
 
     def test_versions_are_not_mixed(self):
         other = self.data()
